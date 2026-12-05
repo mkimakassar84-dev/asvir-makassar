@@ -104,12 +104,18 @@ const STUB = `
           c.close();
         } }), { status: 200 }));
       }
+      // Backend yang gagal: bahan uji pesan galat pada ketikan.
+      if (/rusak/.test(b.message)) {
+        return Promise.resolve(new Response(JSON.stringify({ error: 'Layanan sedang sibuk' }), { status: 503, headers: { 'Content-Type': 'application/json' } }));
+      }
       // Jawaban yang menyebut nama MIRA sendiri: bahan uji gema suara yang memuat kata panggil.
       const isi = /siapa kamu/.test(b.message)
         ? 'Saya MIRA, asisten cabang Makassar yang membantu memantau sales dan piutang setiap hari.'
         : 'Halo Pak Rifqi, selamat siang! Sales hari ini sudah Rp15.464.900 dari target Rp83.539.062. Semoga hari Bapak lancar ya.';
       const data = 'data: ' + JSON.stringify({ candidates: [{ content: { parts: [{ text: isi }] } }] }) + '\\n\\n';
-      return Promise.resolve(new Response(new ReadableStream({ start(c) { c.enqueue(enc.encode(data)); c.close(); } }), { status: 200 }));
+      // "tertunda": backend lambat menjawab, supaya terlihat apa yang terjadi SELAMA menunggu.
+      const tunda = /tertunda/.test(b.message) ? 1500 : 0;
+      return new Promise((r) => setTimeout(() => r(new Response(new ReadableStream({ start(c) { c.enqueue(enc.encode(data)); c.close(); } }), { status: 200 })), tunda));
     }
     return asli(url, opts);
   };
@@ -524,6 +530,128 @@ const SKENARIO = {
     };
   },
 
+  async 'tampilan-mira-on-pc'(s) {
+    const info = await s.eval(`(() => {
+      const h1 = document.querySelector('.kepala h1');
+      const foto = document.querySelector('.foto-mira img');
+      const kotak = document.querySelector('.foto-mira').getBoundingClientRect();
+      const orb = document.getElementById('orb').getBoundingClientRect();
+      const b1 = document.querySelector('.latar .b1');
+      return {
+        judul: document.title, h1: h1.textContent.replace(/\\s+/g, ' ').trim(),
+        src: foto.getAttribute('src'), lebarAsli: foto.naturalWidth, tampil: foto.complete,
+        selisihX: Math.abs((kotak.left + kotak.width / 2) - (orb.left + orb.width / 2)),
+        selisihY: Math.abs((kotak.top + kotak.height / 2) - (orb.top + orb.height / 2)),
+        lebarFoto: kotak.width, lebarOrb: orb.width,
+        animasi: getComputedStyle(b1).animationName, jumlahBlob: document.querySelectorAll('.latar i').length,
+        ada: !!document.getElementById('partikel'),
+        teks: document.body.innerText,
+      };
+    })()`);
+    const warna0 = await s.eval("getComputedStyle(document.body).getPropertyValue('--c1').trim()");
+    await s.aktifkan();
+    await tunggu(2400);
+    const warna1 = await s.eval("getComputedStyle(document.body).getPropertyValue('--c1').trim()");
+    return {
+      'judul tab "MIRA on PC"': info.judul === 'MIRA on PC',
+      'judul halaman "MIRA on PC", tanpa tulisan "Mode Jarvis"': info.h1 === 'MIRA on PC' && !/mode jarvis\s*$/i.test(info.h1),
+      'kata "Mode Jarvis" tidak muncul sebagai judul': !/MIRA\s*·\s*Mode Jarvis/i.test(info.teks),
+      'foto MIRA dipakai di tengah': /mira-avatar\.jpg$/.test(info.src) && info.tampil && info.lebarAsli > 0,
+      'foto tepat di tengah lingkaran status': info.selisihX < 1.5 && info.selisihY < 1.5,
+      'foto berukuran wajar (30-45% kotak)': info.lebarFoto / info.lebarOrb > 0.3 && info.lebarFoto / info.lebarOrb < 0.45,
+      'latar punya 3 gumpalan cahaya yang bergerak': info.jumlahBlob === 3 && info.animasi !== 'none',
+      'kanvas partikel ada': info.ada,
+      'warna latar berubah mengikuti keadaan MIRA': !!warna0 && !!warna1 && warna0 !== warna1,
+    };
+  },
+
+  async 'login-tidak-tertimpa'(s) {
+    // Bug lama: style inline pada #kendaliUtama mengalahkan aturan CSS yang menyembunyikannya, jadi PC
+    // yang belum login melihat form login DAN tombol aktifkan sekaligus (tombol yang tidak bisa dipakai).
+    const tampil = (id) => s.eval(`getComputedStyle(document.getElementById('${id}')).display`);
+    const normal = { login: await tampil('loginBox'), utama: await tampil('kendaliUtama') };
+    await s.eval("document.body.dataset.perluLogin = '1'");
+    const perlu = { login: await tampil('loginBox'), utama: await tampil('kendaliUtama') };
+    return {
+      'sudah login: hanya kontrol utama yang tampil': normal.login === 'none' && normal.utama !== 'none',
+      'belum login: hanya form login yang tampil': perlu.login !== 'none' && perlu.utama === 'none',
+    };
+  },
+
+  async 'ketik-saat-nonaktif'(s) {
+    // Mode mati: MIRA menjawab lewat tulisan SAJA — tanpa suara, tanpa menyalakan mikrofon.
+    await s.ketik('   ');                                            // kosong tidak dikirim
+    await s.ketik('berapa sales hari ini');
+    const tampil = await s.tungguLayar(/15\.464\.900/, 4000);
+    await tunggu(300);
+    const log = await s.log();
+    return {
+      'jawaban tampil di layar': tampil,
+      'pertanyaan terkirim apa adanya, tanpa kata "MIRA"': log.some((l) => l === 'chat:berapa sales hari ini|kode=TES'),
+      'yang kosong tidak dikirim': jumlah(log, 'chat:') === 1,
+      'TIDAK ada suara': jumlah(log, 'bicara:') === 0,
+      'mikrofon TIDAK dinyalakan': jumlah(log, 'rec.start') === 0 && (await s.eval('window.__jumlahRec')) === 0,
+      'mode tetap nonaktif': (await s.state()) === 'mati' && (await s.eval('document.body.dataset.aktif')) === '0',
+      'pertanyaan Anda tampil di log': /berapa sales hari ini/.test(await s.layar()),
+      'kotak ketik dikosongkan dan tombol siap lagi': (await s.eval("document.getElementById('isiKetik').value")) === '' && (await s.eval("document.getElementById('kirimKetik').disabled")) === false,
+    };
+  },
+
+  async 'ketik-saat-aktif'(s) {
+    // Mode aktif: ketikan dijawab SEPERTI ucapan — dibacakan — tetapi tidak wajib menyebut "MIRA".
+    await s.aktifkan();
+    await s.ketik('berapa sales hari ini');
+    await s.tungguSelesai(1, 6000);
+    await tunggu(150);
+    const log = await s.log(); const urutan = await s.urutan();
+    const dibacakan = log.filter((l) => l.startsWith('bicara:')).join(' ');
+    return {
+      'terkirim tanpa kata "MIRA"': log.some((l) => l === 'chat:berapa sales hari ini|kode=TES'),
+      'jawaban dibacakan': /15464900/.test(dibacakan),
+      'sapaan dan doa penutup tidak dibacakan (sama seperti suara)': !/halo|selamat siang|semoga/i.test(dibacakan),
+      'urutan siaga>berpikir>berbicara>siaga': berurutan(urutan, ['siaga', 'berpikir', 'berbicara', 'siaga']),
+      'jawaban tampil di layar': /15\.464\.900/.test(await s.layar()),
+      'mode tetap aktif dan kembali siaga': (await s.state()) === 'siaga' && (await s.eval('document.body.dataset.aktif')) === '1',
+    };
+  },
+
+  async 'ketik-menyela-suara'(s) {
+    // MIRA sedang bicara panjang, lalu pengguna mengetik pertanyaan baru: suara lama diputus,
+    // yang dijawab adalah pertanyaan baru.
+    await s.aktifkan();
+    await s.set('window.__lamaBicara = 30000');
+    await s.ketik('berapa sales hari ini');
+    await s.tungguState('berbicara', 4000);
+    await s.ketik('siapa kamu tertunda');
+    await tunggu(400);                                           // jawaban baru BELUM tiba (tertunda 1,5 detik)
+    const sedangMenunggu = { suara: await s.eval('window.__sedang === null'), keadaan: await s.state() };
+    await s.tungguLayar(/asisten cabang Makassar/, 5000);
+    await tunggu(300);
+    const log = await s.log();
+    return {
+      'suara lama LANGSUNG diputus, tidak menunggu jawaban baru': sedangMenunggu.suara === true && sedangMenunggu.keadaan === 'berpikir',
+      'suara lama diputus': log.includes('cancel'),
+      'pertanyaan baru terkirim': log.some((l) => l === 'chat:siapa kamu tertunda|kode=TES'),
+      'jawaban baru dibacakan': log.some((l) => /^bicara:.*asisten cabang Makassar/.test(l)),
+      'tidak macet': ['berbicara', 'siaga'].includes(await s.state()),
+    };
+  },
+
+  async 'ketik-galat'(s) {
+    await s.ketik('tolong cek yang rusak');
+    const tampil = await s.tungguLayar(/Layanan sedang sibuk/, 4000);
+    await tunggu(200);
+    // Sesudah galat, pertanyaan berikutnya tetap bisa dikirim (tombol tidak terkunci selamanya).
+    await s.ketik('berapa sales hari ini');
+    const pulih = await s.tungguLayar(/15\.464\.900/, 4000);
+    return {
+      'pesan galat tampil, bukan diam': tampil,
+      'bergaya galat': (await s.eval("document.querySelectorAll('.gelembung.galat').length")) === 1,
+      'pertanyaan berikutnya tetap bisa dikirim': pulih,
+      'tombol tidak terkunci': (await s.eval("document.getElementById('kirimKetik').disabled")) === false,
+    };
+  },
+
   async 'tolak-mic'(s) {
     // Izin mikrofon ditolak saat mengukur: mode harus mati dan memberi tahu, bukan diam-diam menggantung.
     await s.eval("navigator.mediaDevices.getUserMedia = () => Promise.reject(Object.assign(new Error('x'), { name: 'NotAllowedError' }))");
@@ -596,6 +724,9 @@ async function jalankanSemua(daftar) {
         }
         return false;
       },
+      // Mengetik di kotak chat lalu menekan Kirim (submit form sungguhan, bukan memanggil fungsi dalam).
+      ketik: async (teks) => { await ev(`(() => { const i = document.getElementById('isiKetik'); i.value = ${JSON.stringify(teks)}; document.getElementById('formKetik').requestSubmit(); })()`, true); await tunggu(60); },
+      tungguLayar: async (pola, batas = 4000) => { const t0 = Date.now(); while (Date.now() - t0 < batas) { if (pola.test((await ev("document.getElementById('log').innerText")) || '')) return true; await tunggu(40); } return false; },
       tungguState: async (nama, batas) => { const t0 = Date.now(); while (Date.now() - t0 < batas) { if ((await ev('document.body.dataset.state')) === nama) return true; await tunggu(40); } return false; },
     };
 

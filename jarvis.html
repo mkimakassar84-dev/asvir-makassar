@@ -4,22 +4,23 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>MIRA Jarvis</title>
+<title>MIRA on PC</title>
 <link rel="icon" href="./assets/mira-avatar.jpg">
 <style>
-  /* Halaman ini komitmen pada SATU dunia visual — panel HUD gelap — jadi semua warna dicat
-     eksplisit dan tidak mengikuti tema sistem. Warna merek diambil dari MIRA: marun dan emas. */
+  /* Halaman ini komitmen pada SATU dunia visual — panel HUD gelap berlatar warna lembut yang
+     bergerak pelan — jadi semua warna dicat eksplisit dan tidak mengikuti tema sistem. Warna
+     lembut (teal, lavender, mawar, emas pucat) dipakai agar latar hidup tanpa mengganggu teks. */
   :root {
-    --tanah: #09080b;
-    --panel: #120f14;
-    --panel-2: #181319;
-    --garis: #2b2229;
-    --teks: #f1e4c6;
-    --redup: #9b8c79;
-    --emas: #cf9b3f;
-    --emas-terang: #ffc45c;
-    --marun: #9c2b2e;
-    --marun-terang: #d4585b;
+    --tanah: #0a0c16;
+    --panel: rgba(22, 26, 52, .55);
+    --panel-2: rgba(40, 46, 84, .5);
+    --garis: rgba(185, 180, 255, .16);
+    --teks: #ece9f8;
+    --redup: #a3a2c0;
+    --emas: #e6c98c;
+    --emas-terang: #ffe0a6;
+    --marun: #a3486f;
+    --marun-terang: #f2a0bf;
     --mono: 'Cascadia Mono', 'Consolas', 'SF Mono', ui-monospace, monospace;
     --sans: 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
   }
@@ -35,22 +36,47 @@
     overflow: hidden;
     -webkit-font-smoothing: antialiased;
   }
-  /* Kisi tipis di latar — memberi kesan layar instrumen tanpa menarik perhatian dari orb. */
-  body::before {
-    content: '';
-    position: fixed; inset: 0; pointer-events: none;
-    background-image:
-      linear-gradient(rgba(207,155,63,.045) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(207,155,63,.045) 1px, transparent 1px);
-    background-size: 56px 56px;
-    mask-image: radial-gradient(ellipse at 38% 45%, #000 0%, transparent 72%);
-    -webkit-mask-image: radial-gradient(ellipse at 38% 45%, #000 0%, transparent 72%);
+  /* ---------- latar dinamis ----------
+     Tiga gumpalan cahaya lembut hanyut perlahan, kisi tipis bergeser, dan titik-titik halus
+     saling terhubung. Warna gumpalan mengikuti keadaan MIRA (siaga teal, menyimak emas pucat,
+     berpikir mawar, berbicara lavender) dan berpindah mulus lewat custom property terdaftar. */
+  @property --c1 { syntax: '<color>'; inherits: true; initial-value: #6fc7c4; }
+  @property --c2 { syntax: '<color>'; inherits: true; initial-value: #a99cf5; }
+  @property --c3 { syntax: '<color>'; inherits: true; initial-value: #eba3bd; }
+  body { --c1: #6fc7c4; --c2: #a99cf5; --c3: #eba3bd; transition: --c1 1.8s ease, --c2 1.8s ease, --c3 1.8s ease; }
+  body[data-state="mati"]      { --c1: #7c86b0; --c2: #8f84b8; --c3: #a08aa8; }
+  body[data-state="siaga"]     { --c1: #6fc7c4; --c2: #8fa8f2; --c3: #b59cf0; }
+  body[data-state="sesi"]      { --c1: #e9cf92; --c2: #9fd8c8; --c3: #f0b6a0; }
+  body[data-state="berpikir"]  { --c1: #f09ab4; --c2: #b59cf0; --c3: #f0c08a; }
+  body[data-state="berbicara"] { --c1: #bfb2ff; --c2: #8fd6e6; --c3: #f4c6dc; }
+  .latar {
+    position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none;
+    background: radial-gradient(120% 90% at 30% 0%, #222a52 0%, #131833 55%, #0c0f22 100%);
   }
+  .latar i { position: absolute; border-radius: 50%; filter: blur(64px); opacity: .55; will-change: transform; }
+  .latar .b1 { width: 50vmax; height: 50vmax; left: -8vmax; top: -12vmax; background: radial-gradient(circle at 40% 40%, var(--c1), transparent 68%); animation: hanyut1 36s ease-in-out infinite alternate; }
+  .latar .b2 { width: 46vmax; height: 46vmax; right: -8vmax; top: 4vmax; background: radial-gradient(circle at 50% 50%, var(--c2), transparent 68%); animation: hanyut2 43s ease-in-out infinite alternate; }
+  .latar .b3 { width: 50vmax; height: 50vmax; left: 12vw; bottom: -22vmax; background: radial-gradient(circle at 50% 50%, var(--c3), transparent 68%); animation: hanyut3 51s ease-in-out infinite alternate; }
+  @keyframes hanyut1 { to { transform: translate(20vmax, 14vmax) scale(1.18); } }
+  @keyframes hanyut2 { to { transform: translate(-18vmax, 16vmax) scale(.9); } }
+  @keyframes hanyut3 { to { transform: translate(14vmax, -16vmax) scale(1.12); } }
+  .latar::after {
+    content: ''; position: absolute; inset: 0;
+    background-image:
+      linear-gradient(rgba(190, 200, 255, .05) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(190, 200, 255, .05) 1px, transparent 1px);
+    background-size: 64px 64px;
+    animation: kisi 48s linear infinite;
+    -webkit-mask-image: radial-gradient(ellipse at 40% 45%, #000 0%, transparent 75%);
+    mask-image: radial-gradient(ellipse at 40% 45%, #000 0%, transparent 75%);
+  }
+  @keyframes kisi { to { background-position: 64px 64px, 64px 64px; } }
+  #partikel { position: absolute; inset: 0; width: 100%; height: 100%; }
   button { font: inherit; color: inherit; cursor: pointer; }
   button:focus-visible, input:focus-visible { outline: 2px solid var(--emas-terang); outline-offset: 2px; }
 
   .bingkai {
-    position: relative;
+    position: relative; z-index: 1;
     height: 100%;
     display: grid;
     grid-template-rows: auto 1fr;
@@ -62,10 +88,11 @@
     display: flex; align-items: center; gap: 14px;
     padding: 14px 26px;
     border-bottom: 1px solid var(--garis);
-    background: linear-gradient(180deg, rgba(156,43,46,.16), transparent);
+    background: linear-gradient(180deg, rgba(150, 140, 240, .12), transparent);
+    -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
   }
-  .kepala img { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; border: 1.5px solid rgba(207,155,63,.5); }
-  .kepala h1 { margin: 0; font-size: 15px; letter-spacing: .22em; text-transform: uppercase; font-weight: 700; }
+  .kepala img { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; border: 1.5px solid rgba(230, 201, 140, .55); }
+  .kepala h1 { margin: 0; font-size: 17px; letter-spacing: .08em; font-weight: 700; }
   .kepala h1 span { color: var(--emas); }
   .mikrofon {
     margin-left: auto;
@@ -73,21 +100,32 @@
     font-family: var(--mono); font-size: 12px; letter-spacing: .08em; text-transform: uppercase;
     color: var(--redup);
   }
-  .mikrofon i { width: 9px; height: 9px; border-radius: 50%; background: #4a4046; display: block; }
+  .mikrofon i { width: 9px; height: 9px; border-radius: 50%; background: #5a5878; display: block; }
   body[data-aktif="1"] .mikrofon { color: var(--marun-terang); }
-  body[data-aktif="1"] .mikrofon i { background: var(--marun-terang); box-shadow: 0 0 0 0 rgba(212,88,91,.7); animation: denyut 1.6s infinite; }
-  @keyframes denyut { 70% { box-shadow: 0 0 0 9px rgba(212,88,91,0); } 100% { box-shadow: 0 0 0 0 rgba(212,88,91,0); } }
+  body[data-aktif="1"] .mikrofon i { background: var(--marun-terang); box-shadow: 0 0 0 0 rgba(242,160,191,.7); animation: denyut 1.6s infinite; }
+  @keyframes denyut { 70% { box-shadow: 0 0 0 9px rgba(242,160,191,0); } 100% { box-shadow: 0 0 0 0 rgba(242,160,191,0); } }
 
   /* ---------- panggung: orb + status ---------- */
   .panggung {
     grid-area: panggung;
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    display: flex; flex-direction: column; align-items: center; justify-content: safe center;
     padding: 18px 26px 22px;
-    min-height: 0;
+    min-height: 0; overflow-y: auto;
     gap: 14px;
   }
-  .orb-kotak { width: min(50vh, 100%, 460px); aspect-ratio: 1; position: relative; }
+  .orb-kotak { width: min(42vh, 100%, 440px); aspect-ratio: 1; position: relative; flex-shrink: 0; }
   #orb { width: 100%; height: 100%; display: block; }
+  /* Foto MIRA di tengah, dikelilingi cincin yang menunjukkan keadaannya (digambar di #orb). */
+  .foto-mira {
+    position: absolute; left: 50%; top: 50%; width: 36%; aspect-ratio: 1;
+    transform: translate(-50%, -50%); border-radius: 50%; overflow: hidden;
+    border: 2px solid var(--c1);
+    box-shadow: 0 0 34px color-mix(in srgb, var(--c1) 55%, transparent), 0 0 0 6px rgba(255, 255, 255, .04);
+  }
+  .foto-mira img { width: 100%; height: 100%; object-fit: cover; display: block; transition: filter .6s; }
+  body[data-state="mati"] .foto-mira img { filter: grayscale(.55) brightness(.78); }
+  body[data-state="berbicara"] .foto-mira { animation: napas 1.6s ease-in-out infinite; }
+  @keyframes napas { 50% { transform: translate(-50%, -50%) scale(1.035); } }
   .status { text-align: center; min-height: 92px; }
   #statusUtama { font-size: clamp(20px, 2.6vh, 26px); font-weight: 600; letter-spacing: .02em; }
   body[data-state="berbicara"] #statusUtama, body[data-state="sesi"] #statusUtama { color: var(--emas-terang); }
@@ -124,10 +162,10 @@
     font-weight: 700; letter-spacing: .06em; text-transform: uppercase; font-size: 14px;
     transition: background .15s, transform .08s;
   }
-  .tombol-utama:hover { background: #b2343a; }
+  .tombol-utama:hover { background: #bd5a82; }
   .tombol-utama:active { transform: translateY(1px); }
   body[data-aktif="1"] .tombol-utama { background: transparent; color: var(--marun-terang); }
-  body[data-aktif="1"] .tombol-utama:hover { background: rgba(156,43,46,.18); }
+  body[data-aktif="1"] .tombol-utama:hover { background: rgba(242,160,191,.14); }
   /* Pemberitahuan privasi sengaja dibuat terbaca, bukan disamarkan: selama mode ini menyala,
      suara dikirim ke layanan pengenal suara Google. */
   .privasi {
@@ -141,6 +179,7 @@
   /* ---------- login (hanya bila PC ini belum pernah login) ---------- */
   #loginBox { display: none; gap: 8px; }
   body[data-perlu-login="1"] #loginBox { display: grid; }
+  #kendaliUtama { display: grid; gap: 12px; }
   body[data-perlu-login="1"] #kendaliUtama { display: none; }
   #loginBox input {
     background: var(--panel-2); border: 1px solid var(--garis); color: var(--teks);
@@ -152,9 +191,25 @@
   .percakapan {
     grid-area: percakapan;
     border-left: 1px solid var(--garis);
-    background: linear-gradient(180deg, var(--panel), var(--tanah));
+    background: linear-gradient(180deg, var(--panel), rgba(14, 17, 36, .45));
+    -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
     display: flex; flex-direction: column; min-height: 0;
   }
+  /* Kotak ketik: MIRA juga bisa diajak bicara lewat tulisan. */
+  .ketik { display: flex; gap: 8px; padding: 10px 22px 14px; border-top: 1px solid var(--garis); }
+  .ketik input {
+    flex: 1; min-width: 0; padding: 10px 12px; font: inherit; font-size: 14px;
+    background: var(--panel-2); color: var(--teks);
+    border: 1px solid var(--garis); border-radius: 5px;
+  }
+  .ketik input::placeholder { color: var(--redup); }
+  .ketik input:focus { outline: 2px solid var(--c1); outline-offset: 1px; }
+  .ketik button {
+    padding: 10px 16px; font: inherit; font-size: 13px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+    background: var(--marun); color: var(--teks); border: 1px solid var(--marun-terang); border-radius: 5px; cursor: pointer;
+  }
+  .ketik button:hover { background: #bd5a82; }
+  .ketik button:disabled { opacity: .5; cursor: default; }
   .percakapan h2 {
     margin: 0; padding: 14px 22px;
     font-size: 12px; letter-spacing: .2em; text-transform: uppercase; font-weight: 600; color: var(--redup);
@@ -185,7 +240,7 @@
   .gelembung.anda .isi { color: var(--teks); opacity: .9; }
   .gelembung.mira .isi { padding: 12px 14px; background: var(--panel-2); border: 1px solid var(--garis); border-left: 2px solid var(--emas); border-radius: 3px; }
   .gelembung .isi a { color: var(--emas-terang); }
-  .gelembung .isi strong { color: #fff3d6; }
+  .gelembung .isi strong { color: #fff6e0; }
   .gelembung.galat .isi { border-left-color: var(--marun-terang); color: #ffb3b3; }
 
   @media (max-width: 900px) {
@@ -197,19 +252,22 @@
   @media (prefers-reduced-motion: reduce) {
     body[data-aktif="1"] .mikrofon i { animation: none; }
     #log { scroll-behavior: auto; }
+    .latar i, .latar::after, body[data-state="berbicara"] .foto-mira { animation: none; }
+    #partikel { display: none; }
   }
 </style>
 </head>
 <body data-state="mati" data-aktif="0" data-perlu-login="0">
+<div class="latar" aria-hidden="true"><i class="b1"></i><i class="b2"></i><i class="b3"></i><canvas id="partikel"></canvas></div>
 <div class="bingkai">
   <header class="kepala">
     <img src="./assets/mira-avatar.jpg" alt="MIRA">
-    <h1>MIRA <span>·</span> Mode Jarvis</h1>
+    <h1>MIRA <span>on</span> PC</h1>
     <div class="mikrofon" role="status" aria-live="polite"><i></i><span id="labelMik">Mikrofon mati</span></div>
   </header>
 
   <main class="panggung">
-    <div class="orb-kotak"><canvas id="orb" aria-hidden="true"></canvas></div>
+    <div class="orb-kotak"><canvas id="orb" aria-hidden="true"></canvas><div class="foto-mira"><img src="./assets/mira-avatar.jpg" alt="Foto MIRA"></div></div>
 
     <div class="status" aria-live="polite">
       <div id="statusUtama">Nonaktif</div>
@@ -230,7 +288,7 @@
         <button class="tombol-utama" type="submit" id="loginBtn">Masuk</button>
       </form>
 
-      <div id="kendaliUtama" style="display:grid;gap:12px">
+      <div id="kendaliUtama">
         <label class="saklar"><input type="checkbox" id="tglLengkap"> Bacakan jawaban selengkapnya (bukan ringkasan)</label>
         <button class="tombol-utama" type="button" id="tombolUtama">Aktifkan mode Jarvis</button>
         <p class="privasi"><b>Selama mode ini aktif, MIRA mendengarkan terus.</b> Suara di dekat mikrofon dikirim ke layanan pengenal suara Google untuk diubah menjadi teks, tetapi hanya ucapan yang menyebut kata “MIRA” yang diteruskan ke MIRA. Matikan mode ini saat membicarakan hal yang tidak boleh keluar.</p>
@@ -242,6 +300,10 @@
   <aside class="percakapan">
     <h2><span>Percakapan</span><button type="button" id="bersihkan">Bersihkan</button></h2>
     <div id="log" aria-live="polite"></div>
+    <form class="ketik" id="formKetik" autocomplete="off">
+      <input id="isiKetik" type="text" maxlength="500" placeholder="Atau ketik pertanyaan di sini…" aria-label="Ketik pertanyaan untuk MIRA">
+      <button type="submit" id="kirimKetik">Kirim</button>
+    </form>
     <details class="riwayat" id="riwayat">
       <summary>Riwayat pendengaran <span id="jumlahDengar"></span></summary>
       <p class="riwayat-info">Semua yang tertangkap mikrofon, termasuk yang diabaikan, beserta alasannya. Bila MIRA salah dengar, salin dan kirim ke pengembang.</p>
@@ -834,6 +896,7 @@
     daftarDengar: $('daftarDengar'), jumlahDengar: $('jumlahDengar'), salinDengar: $('salinDengar'),
     meter: $('meter'), meterIsi: $('meterIsi'), meterTeks: $('meterTeks'), saran: $('saranMik'),
     loginBox: $('loginBox'), kode: $('kodeInput'), loginBtn: $('loginBtn'),
+    formKetik: $('formKetik'), isiKetik: $('isiKetik'), kirimKetik: $('kirimKetik'),
   };
   const SpeechRecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
 
@@ -1301,6 +1364,51 @@
     else if (selesai && a.mulaiBicara && a.antre <= 0) akhiriAlir(a);
   }
 
+  // ---------- ambil jawaban dari backend (dipakai suara DAN ketikan) ----------
+  // Membaca aliran SSE dan memanggil perPotongan(teksSejauhIni) setiap kali sepotong jaringan tiba.
+  // Mengembalikan jawaban utuh; melempar galat berisi pesan yang layak ditampilkan.
+  async function ambilStreamChat(kalimat, perPotongan) {
+    let penuh = '';
+    const koreksi = kalimat.replace(/\bstop\b/gi, 'stok'); // pengenal suara kerap menulis "stop" untuk "stok"
+    const res = await fetch(`${API_BASE}/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: koreksi, history: chatHistory.slice(-10), accessCode: getKode() }),
+    });
+    if (res.status === 401) {
+      simpan(KUNCI_KODE, '');
+      document.body.dataset.perluLogin = '1';
+      matikan();
+      throw new Error('Kode akses tidak berlaku lagi. Masukkan kode akses lagi.');
+    }
+    if (!res.ok || !res.body) {
+      const e = await res.json().catch(() => ({}));
+      throw new Error(e.error || `HTTP ${res.status}`);
+    }
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+      const evs = buf.split('\n\n');
+      buf = evs.pop();
+      for (const ev of evs) {
+        const baris = ev.split('\n').find((l) => l.startsWith('data:'));
+        if (!baris) continue;
+        const js = baris.slice(5).trim();
+        if (!js || js === '[DONE]') continue;
+        try {
+          const parts = JSON.parse(js)?.candidates?.[0]?.content?.parts || [];
+          for (const p of parts) if (p.text) penuh += p.text;
+        } catch { /* potongan bukan JSON */ }
+      }
+      if (penuh) perPotongan(penuh);
+    }
+    return penuh;
+  }
+
   // ---------- kirim ke MIRA ----------
   // asli: ucapan sebelum dilengkapi dari konteks (kosong bila tidak dilengkapi). Yang ditampilkan
   // adalah apa yang BENAR-BENAR dikirim, plus apa yang diucapkan, supaya salah paham terlihat.
@@ -1324,46 +1432,13 @@
     // Mode "bacakan lengkap" tetap menunggu jawaban utuh; mode ringkas bicara sambil jawaban mengalir.
     const a = el.lengkap.checked ? null : mulaiAlir();
     try {
-      const koreksi = kalimat.replace(/\bstop\b/gi, 'stok'); // pengenal suara kerap menulis "stop" untuk "stok"
-      const res = await fetch(`${API_BASE}/chat`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: koreksi, history: chatHistory.slice(-10), accessCode: getKode() }),
-      });
-      if (res.status === 401) {
-        simpan(KUNCI_KODE, '');
-        document.body.dataset.perluLogin = '1';
-        matikan();
-        throw new Error('Kode akses tidak berlaku lagi. Masukkan kode akses lagi.');
-      }
-      if (!res.ok || !res.body) {
-        const e = await res.json().catch(() => ({}));
-        throw new Error(e.error || `HTTP ${res.status}`);
-      }
-      const reader = res.body.getReader();
-      const dec = new TextDecoder();
-      let buf = '';
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += dec.decode(value, { stream: true }).replace(/\r\n/g, '\n');
-        const evs = buf.split('\n\n');
-        buf = evs.pop();
-        for (const ev of evs) {
-          const baris = ev.split('\n').find((l) => l.startsWith('data:'));
-          if (!baris) continue;
-          const js = baris.slice(5).trim();
-          if (!js || js === '[DONE]') continue;
-          try {
-            const parts = JSON.parse(js)?.candidates?.[0]?.content?.parts || [];
-            for (const p of parts) if (p.text) penuh += p.text;
-          } catch { /* potongan bukan JSON */ }
-        }
+      await ambilStreamChat(kalimat, (sementara) => {
+        penuh = sementara;
         if (saya === nomorKirim && penuh) {
           tampilJawaban();
           if (a) alirMaju(a, penuh, false);
         }
-      }
+      });
     } catch (err) {
       galatPesan = err.message || 'Gagal mengambil jawaban.';
     }
@@ -1393,6 +1468,54 @@
     // "MIRA" lagi, sehingga obrolan yang menyusul jawabannya tidak ikut terkirim.
     bicaraLalu(ucap, () => keSiaga('Siaga — sebut “MIRA” untuk bertanya lagi'), ucap.length);
   }
+
+  // ---------- bertanya lewat ketikan ----------
+  // Mode aktif: ketikan diperlakukan seperti ucapan yang sudah pasti benar (tanpa kata "MIRA",
+  // tanpa konfirmasi) dan jawabannya DIBACAKAN seperti biasa; bila MIRA sedang bicara, ia disela.
+  // Mode nonaktif: jawaban hanya tampil di layar — mikrofon tidak pernah dinyalakan oleh ketikan.
+  let sedangKetik = false;
+  async function kirimKetikanTanpaSuara(kalimat) {
+    sedangKetik = true;
+    el.kirimKetik.disabled = true;
+    pertanyaanTerakhir = kalimat;
+    waktuPertanyaanTerakhir = Date.now();
+    tambahLog('anda', escapeHtml(kalimat));
+    let gelembung = null;
+    let penuh = '';
+    const tampil = () => {
+      if (!gelembung) gelembung = tambahLog('mira', '');
+      gelembung.querySelector('.isi').innerHTML = markdownKeHtml(penuh);
+      el.log.scrollTop = el.log.scrollHeight;
+    };
+    el.rinci.textContent = 'Menanyakan ke MIRA…';
+    try {
+      await ambilStreamChat(kalimat, (sementara) => { penuh = sementara; tampil(); });
+      if (!penuh) throw new Error('Jawaban kosong.');
+      chatHistory.push({ role: 'user', text: kalimat }, { role: 'model', text: penuh });
+      tampil();
+    } catch (err) {
+      tambahLog('mira', escapeHtml('⚠ ' + (err.message || 'Gagal mengambil jawaban.')), 'galat');
+    }
+    if (!aktif) el.rinci.textContent = '';
+    sedangKetik = false;
+    el.kirimKetik.disabled = false;
+    el.isiKetik.focus();
+  }
+  el.formKetik.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const teks = el.isiKetik.value.trim();
+    if (!teks || sedangKetik) return;
+    el.isiKetik.value = '';
+    if (!aktif) { kirimKetikanTanpaSuara(teks); return; }
+    // Aktif: hentikan suara yang sedang berjalan dan bersihkan sisa percakapan suara lebih dulu.
+    hentikanBicara();
+    clearTimeout(penjagaBicara);
+    konfirmasi = null;
+    alir = null;
+    tanpaPanggilSekali = false;
+    if (state === 'berbicara') setState('sesi', 'Pertanyaan diketik');
+    sesiMenerima(teks, 0);
+  });
 
   // ---------- nyalakan / matikan ----------
   async function ambilWakeLock() {
@@ -1471,8 +1594,8 @@
   // =========================================================================================
   const kuas = el.orb.getContext('2d');
   const WARNA = {
-    mati: [100, 88, 78], siaga: [207, 155, 63], sesi: [255, 196, 92],
-    berpikir: [212, 88, 91], berbicara: [241, 228, 198],
+    mati: [140, 146, 180], siaga: [111, 199, 196], sesi: [233, 207, 146],
+    berpikir: [240, 154, 180], berbicara: [191, 178, 255],
   };
   const kurangiGerak = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   let lebar = 0;
@@ -1505,7 +1628,8 @@
     }
     const dengar = (state === 'siaga' || state === 'sesi') ? tingkat : 0;
 
-    const cahaya = kuas.createRadialGradient(cx, cy, R * 0.2, cx, cy, R * 3.1);
+    // Radius luar dibatasi setengah lebar kanvas: lebih dari itu cahaya terpotong tepi dan tampak sebagai persegi.
+    const cahaya = kuas.createRadialGradient(cx, cy, R * 0.2, cx, cy, w / 2);
     cahaya.addColorStop(0, rgba(hidup ? 0.28 + denyut * 0.12 + dengar * 0.25 : 0.06));
     cahaya.addColorStop(1, rgba(0));
     kuas.fillStyle = cahaya;
@@ -1533,18 +1657,14 @@
       }
     }
 
-    kuas.beginPath();
-    kuas.arc(cx, cy, R * (0.42 + denyut * 0.08 + dengar * 0.12), 0, Math.PI * 2);
-    kuas.fillStyle = rgba(hidup ? 0.85 : 0.2);
-    kuas.fill();
-
+    // (Bagian tengah kini ditempati foto MIRA — lihat .foto-mira — jadi tidak ada lagi bulatan isi.)
     for (let i = riak.length - 1; i >= 0; i--) {
       const umur = (now - riak[i].t0) / 1100;
       if (umur >= 1) { riak.splice(i, 1); continue; }
       kuas.beginPath();
-      kuas.arc(cx, cy, R * (1 + umur * 2.6), 0, Math.PI * 2);
+      kuas.arc(cx, cy, R * (0.95 + umur * 2.6), 0, Math.PI * 2);
       kuas.lineWidth = 3;
-      kuas.strokeStyle = `rgba(255,196,92,${(1 - umur) * 0.9})`;
+      kuas.strokeStyle = `rgba(${WARNA.sesi[0]},${WARNA.sesi[1]},${WARNA.sesi[2]},${(1 - umur) * 0.9})`;
       kuas.stroke();
     }
 
@@ -1552,6 +1672,54 @@
     requestAnimationFrame(gambar);
   }
   requestAnimationFrame(gambar);
+
+  // ---------- partikel latar ----------
+  // Titik-titik halus yang hanyut pelan dan saling terhubung bila berdekatan — kesan jaringan hidup.
+  // Warnanya mengikuti keadaan MIRA, dan seluruhnya dilewati bila pengguna meminta gerak dikurangi.
+  (function partikelLatar() {
+    if (kurangiGerak) return;
+    const kanvas = $('partikel');
+    const k = kanvas.getContext('2d');
+    let W = 0, H = 0;
+    const titik = [];
+    function ukurLatar() {
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      W = window.innerWidth; H = window.innerHeight;
+      kanvas.width = Math.round(W * dpr); kanvas.height = Math.round(H * dpr);
+      k.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const jumlah = Math.max(24, Math.min(64, Math.round(W * H / 30000)));
+      while (titik.length < jumlah) titik.push({ x: Math.random() * W, y: Math.random() * H, vx: (Math.random() - .5) * .28, vy: (Math.random() - .5) * .28, r: 1 + Math.random() * 1.6 });
+      titik.length = jumlah;
+    }
+    window.addEventListener('resize', ukurLatar);
+    ukurLatar();
+    const JARAK = 150;
+    function langkah() {
+      k.clearRect(0, 0, W, H);
+      const [r, g, b] = WARNA[state] || WARNA.mati;
+      for (const p of titik) {
+        p.x += p.vx; p.y += p.vy;
+        if (p.x < -10) p.x = W + 10; else if (p.x > W + 10) p.x = -10;
+        if (p.y < -10) p.y = H + 10; else if (p.y > H + 10) p.y = -10;
+      }
+      for (let i = 0; i < titik.length; i++) {
+        const p = titik[i];
+        for (let j = i + 1; j < titik.length; j++) {
+          const q = titik[j];
+          const d = Math.hypot(p.x - q.x, p.y - q.y);
+          if (d < JARAK) {
+            k.strokeStyle = `rgba(${r},${g},${b},${(1 - d / JARAK) * 0.16})`;
+            k.lineWidth = 1;
+            k.beginPath(); k.moveTo(p.x, p.y); k.lineTo(q.x, q.y); k.stroke();
+          }
+        }
+        k.fillStyle = `rgba(${r},${g},${b},0.38)`;
+        k.beginPath(); k.arc(p.x, p.y, p.r, 0, Math.PI * 2); k.fill();
+      }
+      requestAnimationFrame(langkah);
+    }
+    requestAnimationFrame(langkah);
+  })();
 
   setState('mati', '');
 })();

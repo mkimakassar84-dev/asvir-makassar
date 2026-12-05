@@ -105,6 +105,19 @@ MIRA saat MIRA bicara, atau tekan Esc. Perintah diam: "MIRA, berhenti". Penutup:
 - Gema suara MIRA sendiri yang memuat namanya ("Saya MIRA, …") disaring supaya tidak memotong
   atau memanggil dirinya sendiri.
 
+**Tampilan "MIRA on PC"** (diganti 5 Des 2026 dari judul "MIRA · Mode Jarvis"): foto MIRA di tengah,
+dikelilingi cincin yang berubah warna/gerak menurut keadaan (siaga, menyimak, berpikir, berbicara);
+latar futuristik berwarna lembut (gumpalan cahaya teal/lavender/mawar yang hanyut pelan, kisi tipis,
+titik-titik yang saling terhubung) dan warnanya ikut keadaan MIRA. Semua gerak dimatikan bila Windows
+diatur "kurangi animasi".
+
+**Chat tulisan:** kotak "Atau ketik pertanyaan di sini…" di bawah percakapan. Tidak wajib menyebut
+"MIRA", tidak perlu mikrofon.
+- Mode **aktif**: dijawab seperti ucapan (dibacakan, ringkas); bila MIRA sedang bicara, suaranya langsung
+  diputus dan pertanyaan ketikan yang dijawab. Perintah "stop/diam" yang diketik juga berlaku.
+- Mode **nonaktif**: jawaban hanya tampil di layar; mikrofon tidak pernah dinyalakan oleh ketikan.
+- Kegagalan (kode akses habis, backend sibuk) tampil sebagai pesan ⚠ dan kotak tetap bisa dipakai lagi.
+
 Kecepatan: backend butuh 4-12 detik sampai jawabannya utuh (terukur 3 Nov 2026), jadi MIRA **mulai bicara
 sambil jawaban masih mengalir**: kalimat berisi dibacakan begitu tiba; sapaan pembuka dan ajakan penutup
 tetap dibuang, dan angka tak pernah dibacakan separuh. Yang sudah terlanjur diucapkan tidak pernah salah
@@ -212,6 +225,6 @@ Mode Jarvis punya penjaga sendiri:
 
 ```bash
 node test-jarvis.js        # logika: "Hei MIRA" + hipotesis ganda, perapian istilah, konteks lanjutan, gema, ringkasan, keamanan HTML
-node test-jarvis-e2e.js    # Chrome sungguhan + pengenal suara tiruan, 21 skenario (butuh Chrome)
+node test-jarvis-e2e.js    # Chrome sungguhan + pengenal suara tiruan, 27 skenario termasuk tampilan dan chat tulisan (butuh Chrome)
 node sinkron-tts-jarvis.js # bila aturan pengucapan di index.html berubah, salin ke jarvis.html
 ```
