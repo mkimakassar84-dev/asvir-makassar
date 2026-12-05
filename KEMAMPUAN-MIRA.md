@@ -150,7 +150,8 @@ Memahami ucapan dan konteks:
 Privasi: **tanpa gerbang tepukan, pengenal suara Google menyala terus selama mode ini aktif** dan
 suara di dekat mikrofon dikirim ke Google untuk jadi teks. Hanya ucapan yang menyebut "MIRA" yang
 diteruskan ke MIRA; sisanya dibuang dan ditandai "diabaikan" di layar. Mikrofon aktif ditandai jelas
-dan ada pemberitahuan privasi di halaman. Matikan mode ini saat membicarakan hal yang tidak boleh keluar.
+di halaman. Pemberitahuan panjang tentang Google di halaman dihapus atas permintaan Branch Manager
+(5 Des 2026); faktanya tetap berlaku, jadi matikan mode ini saat membicarakan hal yang tidak boleh keluar.
 
 Batas: halaman harus terbuka dan layar PC menyala (layar dijaga tetap menyala hanya selama mode ini
 aktif); butuh internet; akurasi pengenalan pada logat, jarak, dan ruangan kantor BELUM terukur —

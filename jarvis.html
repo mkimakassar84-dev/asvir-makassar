@@ -290,8 +290,8 @@
 
       <div id="kendaliUtama">
         <label class="saklar"><input type="checkbox" id="tglLengkap"> Bacakan jawaban selengkapnya (bukan ringkasan)</label>
-        <button class="tombol-utama" type="button" id="tombolUtama">Aktifkan mode Jarvis</button>
-        <p class="privasi"><b>Selama mode ini aktif, MIRA mendengarkan terus.</b> Suara di dekat mikrofon dikirim ke layanan pengenal suara Google untuk diubah menjadi teks, tetapi hanya ucapan yang menyebut kata “MIRA” yang diteruskan ke MIRA. Matikan mode ini saat membicarakan hal yang tidak boleh keluar.</p>
+        <button class="tombol-utama" type="button" id="tombolUtama">Aktifkan</button>
+        <p class="privasi"><b>Selama mode ini aktif, MIRA mendengarkan terus.</b></p>
         <div id="galat" role="alert"></div>
       </div>
     </div>
@@ -1533,7 +1533,7 @@
     galatBeruntun = 0;
     document.body.dataset.aktif = '1';
     el.labelMik.textContent = 'Mikrofon aktif — mendengarkan terus';
-    el.tombol.textContent = 'Matikan mode Jarvis';
+    el.tombol.textContent = 'Matikan';
     ambilWakeLock();
     keSiaga('Sebut “MIRA, …” lalu pertanyaanmu');
     mulaiRec();
@@ -1554,7 +1554,7 @@
     wakeLock = null;
     document.body.dataset.aktif = '0';
     el.labelMik.textContent = 'Mikrofon mati';
-    el.tombol.textContent = 'Aktifkan mode Jarvis';
+    el.tombol.textContent = 'Aktifkan';
     el.dengar.textContent = '';
     setState('mati', '');
   }
