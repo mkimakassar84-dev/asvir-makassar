@@ -32,7 +32,7 @@ workbook *Sistem Integrasi Makassar 2026* selama 2026, lalu **pindah sendiri ke 
 pukul 00.00 WITA** (diuji dengan jam palsu di batas tahun). Nilai `"2026"`/`"2027"` mengunci tahunnya. Sheet 2027 punya kolom
 **Kode Pelanggan** tambahan di Rev SUM, AR, Grand Data, dan sheet Jan-Des; perbedaan posisi kolom dikumpulkan di objek
 `LAYOUT` dalam `worker.js`. Nama field internal netral tahun: `...Ini` = tahun aktif, `...Lalu` = tahun sebelumnya.
-Syarat: baris "CONTOH" di sheet 2027 (per 9 Des 2026 masih ada) harus dihapus sebelum 1 Januari 2027.
+**Kode pelanggan 2027**: kolom Kode Pelanggan di Grand Data, Rev SUM, dan AR 2027 kini disimpan (field `kodePelanggan`); MIRA bisa menjawab "kode C001 itu siapa / belanjanya berapa / piutangnya" (profil per kode, `kodePelangganRelevan`) dan "kode pelanggan Budi apa?"; kode di arsip piutang lampau 2015-2025 ikut dikenali. Transaksi 2026 tidak punya kode. **Arsip 2026**: selama worker membaca 2026, tiap sinkron menyalin transaksi, pembayaran, dan piutang ke KV `arsip2026:*`; setelah pindah ke 2027 salinan itu membeku di sinkron terakhir 2026 dan dipakai untuk pertanyaan yang menyebut 2026 / "tahun lalu" (field `arsipTahunLalu`: transaksi, pembayaran, piutang akhir 2026, invoice, performa, pembeli produk, dst). Total & bulanan resmi 2026 tetap dari blok perbandingan tahun. Baris "CONTOH" di sheet 2027 sudah bersih (dicek 9 Des 2026). **Stok 2027** dibaca dari tab *Stock GD MKS* workbook 2027 (sudah berisi stok awal; judul kolom sama dengan 2026). **FORM RETUR** (tab baru, hanya 2027, gid 1001612851): disinkron ke KV `data:formRetur`, dijawab lewat field `formReturRelevan` (jumlah invoice unik, alasan retur, per customer/company/kode barang/bulan); kalau form masih kosong MIRA bilang belum ada retur. Retur 2026 tetap dari invoice berawalan "R-". Baris penampung kosong Grand Data ("#N/A") tidak lagi dihitung sebagai transaksi.
 
 ---
 
@@ -233,6 +233,6 @@ Mode Jarvis punya penjaga sendiri:
 
 ```bash
 node test-jarvis.js        # logika: "Hei MIRA" + hipotesis ganda, perapian istilah, konteks lanjutan, gema, ringkasan, keamanan HTML
-node test-jarvis-e2e.js    # Chrome sungguhan + pengenal suara tiruan, 27 skenario termasuk tampilan dan chat tulisan (butuh Chrome)
+node test-jarvis-e2e.js    # Chrome sungguhan + pengenal suara tiruan, 28 skenario termasuk tampilan dan chat tulisan (butuh Chrome)
 node sinkron-tts-jarvis.js # bila aturan pengucapan di index.html berubah, salin ke jarvis.html
 ```

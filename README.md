@@ -87,7 +87,7 @@ Variabel `TAHUN_AKTIF` di `wrangler.toml` menentukan workbook yang dibaca MIRA:
 Perbedaan susunan kolom antar tahun dikumpulkan di objek `LAYOUT` (Rev SUM, AR, blok YoY Sales SUM). Grand Data dan sheet bulanan
 dibaca menurut nama kolom, jadi tidak terpengaruh kolom Kode Pelanggan yang disisipkan.
 
-**Syarat sebelum 1 Januari 2027:** hapus semua baris "CONTOH" di sheet 2027 (Jan-Des, Grand Data, Rev SUM, AR, PO Gudang). Kalau tidak,
+**Status 9 Des 2026:** baris "CONTOH" di sheet 2027 sudah dihapus (periksa lagi bila ada yang menambah contoh baru: Jan-Des, Grand Data, Rev SUM, AR, PO Gudang). Kalau ada baris contoh,
 MIRA akan menjawab dari angka contoh itu begitu pindah tahun.
 
 Mengunci manual: ubah `TAHUN_AKTIF` di `wrangler.toml` -> `npx wrangler deploy` -> panggil `/sync?token=...` (atau tunggu cron 10 menit).

@@ -21,7 +21,7 @@ const mulai = html.indexOf('// ==== JARVIS-LOGIKA-MULAI ====');
 const selesai = html.indexOf('// ==== JARVIS-LOGIKA-SELESAI ====');
 if (mulai < 0 || selesai < 0) { console.error('Penanda logika tidak ditemukan di jarvis.html.'); process.exit(1); }
 const L = new Function(`${html.slice(mulai, selesai)}
-  return { ambilPanggilan, ambilPanggilanDariAlternatif, perluKonfirmasi, apakahYa, apakahTidak, rapikanUcapanDomain, lengkapiPertanyaanLanjutan, nilaiLevelMikrofon, apakahAkhiriSesi, apakahPerintahDiam, apakahGemaSuaraSendiri, ringkasUntukDibacakan, rencanaBicara, markdownKeHtml, escapeHtml };`)();
+  return { ambilPanggilan, ambilPanggilanDariAlternatif, perluKonfirmasi, apakahYa, apakahTidak, rapikanUcapanDomain, lengkapiPertanyaanLanjutan, nilaiLevelMikrofon, apakahAkhiriSesi, apakahPerintahDiam, apakahGemaSuaraSendiri, apakahGemaUcapanBernama, adaNamaMira, ringkasUntukDibacakan, rencanaBicara, markdownKeHtml, escapeHtml };`)();
 
 let lulus = 0;
 let gagal = 0;
@@ -405,6 +405,39 @@ t('kode barang dan rupiah dilafalkan sama seperti di MIRA biasa', () => {
   if (!/K S F O 0 2 8/.test(ucap)) return `kode barang tidak dieja: ${ucap}`;
   if (!/1030000 Rupiah/.test(ucap)) return `rupiah tidak dilafalkan: ${ucap}`;
   return /Fatum Bachmid/.test(ucap) ? null : `nama customer tidak dibaca sebagai nama: ${ucap}`;
+});
+
+grup('Gema yang memuat nama MIRA (MIRA memotong ucapannya sendiri)');
+const JAWAB_NAMA = 'Halo Pak Rifqi, saya MIRA, asisten virtual MKI Makassar. Stok KSFO028 saat ini ada 86 roll di gudang CFN Makassar.';
+t('nama saja ("MIRA" terpotong tepat di nama) = gema bila jawaban memuat nama', () => {
+  for (const u of ['mira', 'Mira,']) {
+    const p = L.ambilPanggilan(u);
+    if (!L.apakahGemaUcapanBernama(u, p.pertanyaan, JAWAB_NAMA)) return `"${u}" tidak dikenali sebagai gema`;
+  }
+  return null;
+});
+t('nama saja BUKAN gema bila jawaban tidak memuat nama (orang memanggil)', () => {
+  const p = L.ambilPanggilan('mira');
+  return L.apakahGemaUcapanBernama('mira', p.pertanyaan, 'Stok KSFO028 saat ini ada 86 roll') ? 'panggilan manusia dibuang' : null;
+});
+t('gema setengah-setengah / salah dengar tetap gema', () => {
+  for (const u of ['saya mira asisten virtual makasar', 'mira asisten virt', 'pak rifqi saya mira asisten', 'halo pak rifki saya mira']) {
+    const p = L.ambilPanggilan(u);
+    if (!L.apakahGemaUcapanBernama(u, p.pertanyaan, JAWAB_NAMA)) return `"${u}" tidak dikenali sebagai gema`;
+  }
+  return null;
+});
+t('manusia menyela selagi MIRA bicara TIDAK dianggap gema', () => {
+  for (const u of ['hei mira berhenti', 'mira stop dulu', 'mira berapa piutang customer budi', 'hei mira']) {
+    const p = L.ambilPanggilan(u);
+    if (L.apakahGemaUcapanBernama(u, p.pertanyaan, JAWAB_NAMA)) return `"${u}" salah dianggap gema`;
+  }
+  return null;
+});
+t('toleransi salah dengar: beda satu huruf / potongan awal dianggap sama, kata lain tidak', () => {
+  const ok = L.apakahGemaSuaraSendiri('asisten virtual makasar', 'asisten virtual MKI Makassar', 1, true);
+  const bukan = L.apakahGemaSuaraSendiri('berapa piutang budi', 'asisten virtual MKI Makassar', 1, true);
+  return ok && !bukan ? null : `ok=${ok} bukan=${bukan}`;
 });
 
 console.log(`\n${'='.repeat(52)}\nlulus: ${lulus}   gagal: ${gagal}`);

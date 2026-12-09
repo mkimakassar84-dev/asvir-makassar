@@ -40,6 +40,7 @@ module.exports = {
   findTopPiutangCustomers, findStockValueSummary, findPaymentsByCustomer, findTopProdukByMonth,
   findKabelByCoreCategory, findZonaWilayahMatches, findInvoiceFormatIssues, bentukInvoiceSah, findInvoiceCompanyMismatch, findRekor, findLogistikHarian, findCustomerPembeliProduk, findKodeProdukIssues, selaraskanYoyBulanBerjalan,
   resolveAccessCode, piutangCompanyOf, normText, normCode, nowMakassar,
+  bacaFormRetur, findFormRetur, findCustomerByKode, jawabDariArsip, pertanyaanTentangArsip,
 };`;
 const tmp = path.join(os.tmpdir(), `mira-test-${process.pid}.cjs`);
 fs.writeFileSync(tmp, src);
@@ -1019,6 +1020,141 @@ t('typo pada nama produk tetap dimaafkan kalau pertanyaannya pendek', () => {
   const dapat = (M.findStockMatches('kabell', STOK, []) || {}).items || [];
   return dapat.length ? null : 'typo pendek tidak lagi ditoleransi — terlalu ketat';
 });
+
+grup('FORM RETUR 2027');
+const HEAD_RETUR = 'NO,NO HP,Order Date,No Invoice,Kode Pelanggan,Nama Customer,Kode Barang,Quantity,Amount,Payment,Company,Alasan Retur,Lokasi,Tanggal Terima Retur';
+const csvRetur = (...baris) => [HEAD_RETUR, ...baris].map((b) => b.split(','));
+const FORM = M.bacaFormRetur(csvRetur(
+  `1,0812,${tgl(3, 1, 2027)},INV/MKS/2027/I/001,C001,BUDI,KSFO028,2,2060000,Transfer,MKI,Kabel cacat,MAKASSAR,${tgl(10, 1, 2027)}`,
+  `2,0813,${tgl(4, 2, 2027)},INV-CFN/2027/II/005,C002,SITI,KSFO113,1,940000,Transfer,CFN,Salah kirim,BONE,${tgl(12, 2, 2027)}`,
+  `3,0814,${tgl(5, 2, 2027)},INV-CFN/2027/II/006,C002,SITI,KSFO113,3,2820000,Transfer,CFN,Salah kirim,BONE,${tgl(12, 2, 2027)}`,
+));
+t('sheet FORM RETUR yang hanya berisi judul = kosong, bukan error', () => {
+  const kosong = M.bacaFormRetur(csvRetur());
+  const r = M.findFormRetur('retur bulan ini', kosong);
+  return kosong.items.length === 0 && r && r.kosong === true ? null : `kosong=${JSON.stringify(r)}`;
+});
+t('sel nyasar tanpa invoice/customer/kode tidak jadi retur palsu', () => {
+  const x = M.bacaFormRetur(csvRetur('90,,,,,,,,,,,,,'));
+  return x.items.length === 0 ? null : `dapat ${x.items.length} baris`;
+});
+t('judul kolom hilang (halaman galat) melempar error, data lama tidak ditimpa', () => {
+  try { M.bacaFormRetur([['<html>'], ['gagal']]); return 'tidak melempar error'; } catch { return null; }
+});
+t('tahun 2026 (tanpa FORM RETUR) -> null', () => (M.findFormRetur('retur bulan ini', null) === null ? null : 'harus null'));
+t('pertanyaan non-retur -> null', () => (M.findFormRetur('stok KSFO028', FORM) === null ? null : 'harus null'));
+t('jumlah retur dihitung per invoice unik + alasan terkumpul', () => {
+  const r = M.findFormRetur('retur', FORM);
+  const salah = (r.perAlasan.find((a) => a.alasan === 'Salah kirim') || {}).jumlahBaris;
+  return r.jumlahInvoiceUnik === 3 && r.jumlahBaris === 3 && r.totalQty === 6 && salah === 2 ? null : JSON.stringify(r);
+});
+t('filter customer', () => {
+  const r = M.findFormRetur('retur siti', FORM);
+  return r.jumlahBaris === 2 && r.items.every((i) => i.customer === 'SITI') ? null : JSON.stringify(r.items.map((i) => i.customer));
+});
+t('filter company CFN', () => {
+  const r = M.findFormRetur('retur CFN', FORM);
+  return r.jumlahBaris === 2 && r.items.every((i) => i.company === 'CFN') ? null : `jumlah ${r.jumlahBaris}`;
+});
+t('filter kode barang', () => {
+  const r = M.findFormRetur('retur KSFO028', FORM);
+  return r.jumlahBaris === 1 && r.items[0].kode === 'KSFO028' ? null : `jumlah ${r.jumlahBaris}`;
+});
+t('filter bulan (Februari 2027)', () => {
+  const r = M.findFormRetur('retur Februari 2027', FORM);
+  return r.jumlahBaris === 2 ? null : `jumlah ${r.jumlahBaris}`;
+});
+t('urut terbaru dulu', () => {
+  const r = M.findFormRetur('retur', FORM);
+  return r.items[0].tanggalTerimaRetur.includes('Feb') ? null : `pertama ${r.items[0].tanggalTerimaRetur}`;
+});
+
+grup('Kode pelanggan 2027');
+const TX27 = [
+  { tanggal: tgl(5, 1, 2027), invoice: 'INV/MKS/2027/I/001', customer: 'BUDI SANTOSO', kodePelanggan: 'C001', kode: 'KSFO028', qty: 2, amount: 2000000, isRetur: false, company: 'MKI' },
+  { tanggal: tgl(5, 1, 2027), invoice: 'INV/MKS/2027/I/001', customer: 'BUDI SANTOSO', kodePelanggan: 'C001', kode: 'KSFO113', qty: 1, amount: 500000, isRetur: false, company: 'MKI' },
+  { tanggal: tgl(9, 1, 2027), invoice: 'R-MKS/2027/I/001', customer: 'BUDI SANTOSO', kodePelanggan: 'C001', kode: 'KSFO028', qty: -1, amount: -1000000, isRetur: true, company: 'MKI' },
+  { tanggal: tgl(7, 1, 2027), invoice: 'INV-CFN/2027/I/002', customer: 'SITI RAHMA', kodePelanggan: 'MKS - 120', kode: 'KSFO113', qty: 3, amount: 900000, isRetur: false, company: 'CFN' },
+];
+const BAYAR27 = [{ tanggal: tgl(20, 1, 2027), noFaktur: 'INV/MKS/2027/I/001', customer: 'BUDI SANTOSO', kodePelanggan: 'C001', amount: 2500000, company: 'MKI' }];
+const PIUT27 = [{ tanggal: tgl(7, 1, 2027), noFaktur: 'INV-CFN/2027/I/002', customer: 'SITI RAHMA', kodePelanggan: 'MKS - 120', nilaiSisa: 900000, agingHari: 10, kategori: '0-30 Hari', company: 'CFN' }];
+t('menyebut kode -> profil customer pemilik kode', () => {
+  const r = M.findCustomerByKode('data pelanggan kode C001', TX27, BAYAR27, PIUT27);
+  const p = r && r.profil && r.profil[0];
+  return p && p.kodePelanggan === 'C001' && p.namaCustomer.includes('BUDI SANTOSO') && p.penjualan.jumlahInvoiceUnik === 1
+    && p.penjualan.totalNilai === 2500000 && p.penjualan.jumlahInvoiceRetur === 1 && p.pembayaran.totalDibayar === 2500000 ? null : JSON.stringify(r);
+});
+t('kode ber-spasi/tanda hubung dikenali ("mks120", "MKS - 120", "MKS-120")', () => {
+  for (const k of ['mks120', 'MKS - 120', 'MKS-120']) {
+    const r = M.findCustomerByKode(`piutang kode ${k}`, TX27, BAYAR27, PIUT27);
+    const p = r && r.profil && r.profil[0];
+    if (!p || p.piutangBerjalan.totalSisa !== 900000) return `"${k}" gagal: ${JSON.stringify(r).slice(0, 160)}`;
+  }
+  return null;
+});
+t('kode yang ada di arsip piutang lampau dikenali (MKS0285)', () => {
+  const r = M.findCustomerByKode('kode MKS0285 piutangnya berapa', TX27, BAYAR27, PIUT27);
+  const p = r && r.profil && r.profil[0];
+  return p && p.piutangLampau && p.piutangLampau.totalPiutang === 31740000 ? null : JSON.stringify(r);
+});
+t('menanyakan kode dari NAMA', () => {
+  const r = M.findCustomerByKode('kode pelanggan Budi Santoso berapa?', TX27, BAYAR27, PIUT27);
+  return r && r.tipe === 'kodeDariNama' && r.hasil[0] && r.hasil[0].kodePelanggan.includes('C001') ? null : JSON.stringify(r);
+});
+t('nama tanpa kode tercatat -> hasil kosong + catatan jujur, bukan kode karangan', () => {
+  const r = M.findCustomerByKode('kode pelanggan Joko Widodo apa?', TX27, BAYAR27, PIUT27);
+  return r && r.tipe === 'kodeDariNama' && r.hasil.length === 0 && /JANGAN mengarang/.test(r.catatan) ? null : JSON.stringify(r);
+});
+t('kalimat biasa tidak memicu pencarian kode', () => {
+  for (const k of ['piutang Budi Santoso', 'stok KSFO028', 'penjualan bulan ini', 'retur Januari 2027', 'siapa customer terbesar']) {
+    if (M.findCustomerByKode(k, TX27, BAYAR27, PIUT27)) return `"${k}" memicu pencarian kode`;
+  }
+  return null;
+});
+t('kode angka murni butuh kata penanda', () => {
+  const tx = [{ tanggal: tgl(1, 1, 2027), invoice: 'A', customer: 'ANI', kodePelanggan: '00123', kode: 'X', qty: 1, amount: 1, isRetur: false }];
+  if (M.findCustomerByKode('penjualan 00123 unit', tx, [], [])) return 'angka tanpa penanda dianggap kode';
+  return M.findCustomerByKode('kode pelanggan 00123', tx, [], []) ? null : 'dengan penanda tidak ketemu';
+});
+
+grup('Arsip tahun lalu');
+const ARS = {
+  transactions: [
+    { tanggal: '5-Mar-2026', invoice: 'INV/MKS/2026/III/001', customer: 'BUDI SANTOSO', kode: 'KSFO028', qty: 10, amount: 9000000, isRetur: false, company: 'MKI', ekspedisi: 'HAND CARRY', lokasi: 'MAKASSAR' },
+    { tanggal: '9-Nov-2026', invoice: 'INV/MKS/2026/XI/044', customer: 'TOKO MAJU', kode: 'KSFO113', qty: 4, amount: 3760000, isRetur: false, company: 'MKI', ekspedisi: 'JNE', lokasi: 'BONE' },
+  ],
+  revenue: { detail: [{ tanggal: '20-Mar-2026', noFaktur: 'INV/MKS/2026/III/001', customer: 'BUDI SANTOSO', amount: 9000000, company: 'MKI' }] },
+  piutang: { detail: [{ tanggal: '9-Nov-2026', noFaktur: 'INV/MKS/2026/XI/044', customer: 'TOKO MAJU', nilaiSisa: 3760000, agingHari: 52, kategori: '45-60 Hari', company: 'MKI' }] },
+  diperbarui: '2026-12-31T15:50:00.000Z',
+};
+t('mengenali pertanyaan tentang tahun lalu', () => {
+  const ya = ['belanja Budi tahun 2026', 'piutang Toko Maju tahun lalu', 'penjualan 2026'];
+  const tidak = ['piutang Budi', 'penjualan bulan ini', 'stok KSFO028'];
+  for (const k of ya) if (!M.pertanyaanTentangArsip(k)) return `"${k}" tidak dikenali`;
+  for (const k of tidak) if (M.pertanyaanTentangArsip(k)) return `"${k}" salah dikenali`;
+  return null;
+});
+t('transaksi customer tahun lalu ditemukan dari arsip', () => {
+  const r = M.jawabDariArsip('apa yang dibeli Budi Santoso tahun 2026', ARS, STOK, []);
+  const items = (r && r.arsipTransaksi && r.arsipTransaksi.items) || [];
+  return items.some((x) => x.invoice === 'INV/MKS/2026/III/001') ? null : JSON.stringify(r && r.arsipTransaksi).slice(0, 200);
+});
+t('piutang customer tahun lalu dibaca dari arsip (posisi akhir tahun itu)', () => {
+  const r = M.jawabDariArsip('piutang Toko Maju tahun 2026', ARS, STOK, []);
+  return r && r.arsipPiutangCustomer && r.arsipPiutangCustomer.totalSisaPiutang === 3760000 && /akhir 2026/.test(r.catatan) ? null : JSON.stringify(r && r.arsipPiutangCustomer);
+});
+t('pembayaran customer tahun lalu dibaca dari arsip', () => {
+  const r = M.jawabDariArsip('kapan Budi Santoso terakhir bayar tahun 2026', ARS, STOK, []);
+  return r && r.arsipPembayaran && !r.arsipPembayaran.customerCandidatesAmbiguous ? null : JSON.stringify(r && r.arsipPembayaran);
+});
+t('"bulan ini/tanggal tanpa tahun" dibaca sebagai tahun arsip, lalu jam acuan DILEPAS', () => {
+  const r = M.jawabDariArsip('transaksi tanggal 5 Maret 2026', ARS, STOK, []);
+  // dibandingkan dengan jam SUNGGUHAN, bukan jam sebelum panggilan (yang bisa sudah bocor dari tes lain)
+  const lepas = Math.abs(M.nowMakassar().getTime() - (Date.now() + 8 * 3600 * 1000)) < 5000;
+  const ada = ((r && r.arsipTransaksi && r.arsipTransaksi.items) || []).length > 0;
+  return lepas && ada ? null : `lepas=${lepas} ada=${ada}`;
+});
+t('arsip tidak ada -> null (tidak error)', () => (M.jawabDariArsip('belanja Budi 2026', null, STOK, []) === null ? null : 'harus null'));
 
 console.log(`\n${'='.repeat(52)}`);
 console.log(`lulus: ${lulus}   gagal: ${gagal}`);

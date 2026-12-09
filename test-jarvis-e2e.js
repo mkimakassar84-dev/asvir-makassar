@@ -332,6 +332,33 @@ const SKENARIO = {
     };
   },
 
+  async 'gema-nama-terpotong'(s) {
+    // Laporan nyata: MIRA memotong ucapannya sendiri. Penyebab: gema yang berhenti TEPAT di kata "MIRA"
+    // ("...saya MIRA") punya sisa kalimat kosong, dan sisa kosong dianggap "bukan gema". Juga gema yang
+    // salah dengar sebagian ("makasar", "virt") lolos karena pencocokan kata harus persis.
+    await s.aktifkan();
+    await s.set('window.__lamaBicara = 30000');
+    await s.ucapkan('MIRA siapa kamu');
+    await s.tungguState('berbicara', 4000);
+    const chatAwal = jumlah(await s.log(), 'chat:');
+    const batalAwal = jumlah(await s.log(), 'cancel');
+    for (const [teks, final] of [['mira', false], ['Mira,', true], ['saya mira asisten cabang', false], ['saya mira asisten cabang makasar yang membantu memantau sales', true]]) {
+      await s.ucapkan(teks, final);
+      await tunggu(80);
+    }
+    const selamaGema = await s.log();
+    const masihBicara = (await s.state()) === 'berbicara';
+    // Orang sungguhan menyela dengan "Hei MIRA, berhenti" — harus tetap memotong.
+    await s.ucapkan('Hei MIRA, berhenti');
+    await s.tungguState('siaga', 3000);
+    const akhir = await s.log();
+    return {
+      'gema yang berhenti di nama TIDAK memotong ucapan MIRA': jumlah(selamaGema, 'cancel') === batalAwal && masihBicara,
+      'gema yang salah dengar sebagian TIDAK terkirim sebagai pertanyaan': jumlah(selamaGema, 'chat:') === chatAwal,
+      'orang yang menyela dengan "Hei MIRA, berhenti" tetap memotong': akhir.lastIndexOf('cancel') > selamaGema.lastIndexOf('cancel') && (await s.state()) === 'siaga',
+    };
+  },
+
   async 'abaikan-obrolan-kantor'(s) {
     await s.aktifkan();
     // Termasuk nama-nama yang mirip tapi BUKAN MIRA: Mia, Mila, Samira, Miranda.

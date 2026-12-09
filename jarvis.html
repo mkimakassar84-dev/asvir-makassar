@@ -445,14 +445,58 @@
   // angka dengan bentuk yang berbeda dari teks aslinya ("15.464.900", "lima belas juta ...") —
   // jadi angka tidak bisa dipakai sebagai bukti gema maupun sebagai bukti sebaliknya.
   const KATA_ANGKA = new Set(['nol', 'kosong', 'satu', 'dua', 'tiga', 'empat', 'lima', 'enam', 'tujuh', 'delapan', 'sembilan', 'sepuluh', 'sebelas', 'belas', 'puluh', 'ratus', 'ribu', 'juta', 'miliar', 'milyar', 'triliun', 'koma', 'seratus', 'seribu', 'sejuta']);
-  function apakahGemaSuaraSendiri(transkrip, dibacakan, minimalKata) {
+  // mirip=true: sebuah kata juga dianggap cocok bila hanya beda satu huruf atau salah satunya potongan
+  // awal yang lain. Gema lewat speaker kerap terbaca setengah-setengah ("asisten" -> "asisten vir",
+  // "makassar" -> "makasar"), dan satu kata yang meleset tidak boleh membuat gema dikira suara manusia.
+  function kataMiripDalam(w, himpunan) {
+    if (himpunan.has(w)) return true;
+    for (const d of himpunan) {
+      if (w.length >= 4 && d.length >= 4 && (d.startsWith(w) || w.startsWith(d))) return true;
+      if (w.length >= 5 && Math.abs(w.length - d.length) <= 1 && bedaSatuHuruf(w, d)) return true;
+    }
+    return false;
+  }
+  function bedaSatuHuruf(a, b) {
+    if (a === b) return true;
+    let i = 0;
+    while (i < a.length && i < b.length && a[i] === b[i]) i++;
+    if (a.length === b.length) return a.slice(i + 1) === b.slice(i + 1);   // satu huruf berganti
+    const [panjang, pendek] = a.length > b.length ? [a, b] : [b, a];
+    return panjang.slice(i + 1) === pendek.slice(i);                         // satu huruf hilang/tambah
+  }
+  function apakahGemaSuaraSendiri(transkrip, dibacakan, minimalKata, mirip) {
     const kata = (s) => normalisasiUcapan(s).replace(/[^a-z0-9 ]/g, ' ').split(' ').filter((w) => w.length > 2 && !/\d/.test(w) && !KATA_ANGKA.has(w));
     const t = kata(transkrip);
     if (t.length < (minimalKata || 4)) return false;
     const himpunan = new Set(kata(dibacakan));
     let cocok = 0;
-    for (const w of t) if (himpunan.has(w)) cocok++;
+    for (const w of t) if (mirip ? kataMiripDalam(w, himpunan) : himpunan.has(w)) cocok++;
     return cocok / t.length >= 0.8;
+  }
+
+  // Ucapan yang MEMUAT nama MIRA padahal MIRA sendiri sedang (atau baru saja) bicara: gema atau orang?
+  // Jawaban MIRA sering menyebut namanya ("Saya MIRA, ..."), jadi kata "MIRA" yang terdengar dari speaker
+  // tidak boleh dianggap panggilan. Tiga lapis, dari yang paling pasti:
+  //  1. Hanya nama, tanpa kata lain ("…saya MIRA" terpotong tepat di namanya): gema bila jawaban yang
+  //     dibacakan memang memuat nama itu. Dulu lolos karena yang dibandingkan hanya sisa kalimatnya,
+  //     dan sisa yang kosong dianggap "bukan gema" — inilah yang memotong ucapan MIRA sendiri.
+  //  2. Sisa kalimat (tanpa nama) cocok dengan yang dibacakan, dengan toleransi salah dengar.
+  //  3. Seluruh ucapan (termasuk kata sebelum nama) cocok dengan yang dibacakan: nama MIRA ikut dihitung
+  //     cocok bila jawabannya memang menyebut nama. "Hei MIRA, berhenti" tidak lolos syarat ini karena
+  //     "hei" dan "berhenti" bukan kata jawabannya.
+  function adaNamaMira(teks) { return POLA_NAMA.test(String(teks || '')); }
+  function apakahGemaUcapanBernama(teks, pertanyaan, dibacakan) {
+    if (!dibacakan) return false;
+    if (!String(pertanyaan || '').trim()) {
+      if (!adaNamaMira(dibacakan)) return false;
+      // "Hei MIRA" memang cara orang menyela: gema hanya bila MIRA sendiri tadi mengucapkan sapaan+nama
+      // yang persis sama. Tanpa sapaan, nama itu sendiri harus kata yang ada di jawaban.
+      const sapa = normalisasiUcapan(teks).match(/\b(?:hei|hey|hay|hai|hi|halo|hallo|helo|ei|oi) (?:mira|mirah|mirra|myra)\b/);
+      if (sapa) return normalisasiUcapan(dibacakan).includes(sapa[0]);
+      return apakahGemaSuaraSendiri(teks, dibacakan, 1, true);
+    }
+    if (apakahGemaSuaraSendiri(pertanyaan, dibacakan, 1, true)) return true;
+    return apakahGemaSuaraSendiri(teks, dibacakan, 1, true);
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -1100,7 +1144,7 @@
     if (state === 'berpikir') return;
     const teks = alt[0];
     const p = ambilPanggilanDariAlternatif(alt);
-    if (state === 'berbicara' && p.dipanggil && !apakahGemaPanggilan(p.pertanyaan, true)) {
+    if (state === 'berbicara' && p.dipanggil && !apakahGemaPanggilan(p.pertanyaan, true, teks)) {
       hentikanBicara();
       clearTimeout(penjagaBicara);
       riak.push({ t0: performance.now(), besar: true });
@@ -1123,7 +1167,7 @@
       // suaranya sendiri dari speaker atau obrolan lain di ruangan. Jawaban MIRA kadang memuat
       // namanya sendiri ("Saya MIRA, …"); gemanya tidak boleh menyela dirinya.
       if (!p.dipanggil) return catatDengar(alt, yakin, 'diabaikan: MIRA sedang bicara dan tidak ada nama MIRA');
-      if (apakahGemaPanggilan(p.pertanyaan, true)) return catatDengar(alt, yakin, 'diabaikan: gema suara MIRA sendiri');
+      if (apakahGemaPanggilan(p.pertanyaan, true, teks)) return catatDengar(alt, yakin, 'diabaikan: gema suara MIRA sendiri');
       catatDengar(alt, yakin, 'diteruskan: menyela', true);
       hentikanBicara();
       clearTimeout(penjagaBicara);
@@ -1139,7 +1183,7 @@
     if (!p.dipanggil) {
       if (Date.now() < abaikanSampai) return catatDengar(alt, yakin, 'diabaikan: ekor suara MIRA sendiri');
       if (Date.now() - selesaiBicaraPada < 3500 && apakahGemaSuaraSendiri(teks, terakhirDibacakan)) return catatDengar(alt, yakin, 'diabaikan: gema suara MIRA sendiri');
-    } else if (apakahGemaPanggilan(p.pertanyaan, false)) {
+    } else if (apakahGemaPanggilan(p.pertanyaan, false, teks)) {
       return catatDengar(alt, yakin, 'diabaikan: gema jawaban MIRA yang menyebut namanya');
     }
 
@@ -1191,10 +1235,12 @@
   // Sedang bicara dipakai ambang paling longgar (satu kata asli yang tidak ada di jawaban sudah
   // cukup membuktikan itu manusia); sesudahnya memakai ambang gema biasa supaya pertanyaan
   // lanjutan yang kebetulan memakai kata yang sama dengan jawabannya tidak terbuang.
-  function apakahGemaPanggilan(pertanyaan, selagiBicara) {
-    if (!terakhirDibacakan || !pertanyaan) return false;
-    if (selagiBicara) return apakahGemaSuaraSendiri(pertanyaan, terakhirDibacakan, 1);
-    return Date.now() - selesaiBicaraPada < 3500 && apakahGemaSuaraSendiri(pertanyaan, terakhirDibacakan);
+  function apakahGemaPanggilan(pertanyaan, selagiBicara, teks) {
+    if (!terakhirDibacakan) return false;
+    if (selagiBicara) return apakahGemaUcapanBernama(teks, pertanyaan, terakhirDibacakan);
+    if (Date.now() - selesaiBicaraPada >= 3500) return false;
+    if (!String(pertanyaan || '').trim()) return adaNamaMira(terakhirDibacakan); // "MIRA" saja, tepat sesudah ia menyebut namanya
+    return apakahGemaSuaraSendiri(pertanyaan, terakhirDibacakan, undefined, true);
   }
 
   function sesiMenerima(kalimat, yakin) {

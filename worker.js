@@ -36,14 +36,17 @@ const LAYOUT = {
   2027: {
     sheetId: SHEET_2027,
     // Rev SUM 2027: A Payment Date, B No Faktur, C Kode Pelanggan, D Customer, E Pelunasan, F Company
-    revSum: { tgl: 0, faktur: 1, customer: 3, amount: 4, company: 5 },
+    revSum: { tgl: 0, faktur: 1, customer: 3, amount: 4, company: 5, kodePlg: 2 },
     // AR 2027: blok kiri A-K = Tanggal, No Faktur, Kode Pelanggan, Nama, Nilai Faktur, Sisa Saldo,
     // Paid, Aging, Kategori, Status, Company. Blok kanan (M-W) tidak punya kolom sisa saldo, jadi
     // piutang berjalan diambil dari blok kiri dengan Status bukan "Lunas" (sama seperti dashboard 2027).
     arKanan: null,
-    arKiri: { tgl: 0, faktur: 1, customer: 3, nilai: 4, sisa: 5, aging: 7, status: 9, company: 10 },
+    arKiri: { tgl: 0, faktur: 1, customer: 3, nilai: 4, sisa: 5, aging: 7, status: 9, company: 10, kodePlg: 2 },
     arKananResmi: false,
     yoy: { bulan: 38, target: 39, revLalu: 41, revIni: 43, salesLalu: 45, salesIni: 47 },
+    // Tab baru "FORM RETUR" (hanya ada di workbook 2027; 2026 tidak punya). Retur 2026 dikenali dari
+    // nomor invoice "R-"/nilai negatif di sheet bulanan — lihat findReturTransactions.
+    gidFormRetur: '1001612851',
   },
 };
 let TAHUN_AKTIF = 2026;
@@ -1437,6 +1440,12 @@ function rowsToObjects(rows, headerRowIndex = 0) {
   return out;
 }
 
+// Kode Pelanggan apa adanya (spasi tepi dibuang, huruf besar). Sel galat Sheets (#N/A dst) dianggap kosong.
+function kodePlgOf(v) {
+  const k = String(v == null ? '' : v).trim().toUpperCase();
+  return !k || k.startsWith('#') ? '' : k;
+}
+
 function toNumber(v) {
   if (v == null) return 0;
   const n = Number(String(v).replace(/[^0-9.-]/g, ''));
@@ -2305,7 +2314,12 @@ const MONTHS = {
 // day around midnight (WITA = UTC+8, no DST). This fakes WITA wall-clock time by shifting the
 // epoch, so ordinary getFullYear()/getMonth()/getDate() on the result read as Makassar local time
 // instead of raw UTC. Use this everywhere "now" means "now in Makassar", not new Date() directly.
+// Jam acuan sementara untuk menjawab dari ARSIP tahun lalu: pencari tanggal ("5 Maret", "bulan ini",
+// "bulan lalu") menganggap tahun berjalan = tahun arsip. Hanya diisi di dalam kode SINKRON (tanpa await)
+// lalu dikembalikan di blok finally, jadi tidak bisa bocor ke permintaan lain.
+let ACUAN_WAKTU = null;
 function nowMakassar() {
+  if (ACUAN_WAKTU) return new Date(ACUAN_WAKTU.getTime());
   return new Date(Date.now() + 8 * 60 * 60 * 1000);
 }
 
@@ -4372,6 +4386,237 @@ function findPaymentsByDate(message, paymentDetail, piutangDetail) {
 
 // PO Gudang item-level lookup ("PO kode X status apa", "PO yang masih ditunggu apa saja") —
 // only the matched subset is sent to Gemini, the full ~250-row list stays out of every request.
+// ---- KODE PELANGGAN (kolom baru workbook 2027; tidak ada di 2026) ----
+// Dua pertanyaan: (1) user menyebut KODE ("kode C001", "MKS-011") -> profil customer pemilik kode itu
+// (transaksi, pembayaran, piutang, arsip piutang lampau); (2) user menanyakan kode milik sebuah NAMA
+// ("kode pelanggan Budi?"). Kode dikenali hanya kalau benar-benar ada di data — kata biasa tidak mungkin
+// nyasar jadi kode. Kode yang murni angka butuh kata penanda ("kode"/"pelanggan"/"customer"/"id").
+function findCustomerByKode(message, allTransactions, revenueDetail, piutangDetail) {
+  const nMsg = normText(message);
+  const idx = new Map(); // kode ternormalisasi -> { kode, names:Set }
+  const tambah = (kode, nama) => {
+    const nk = normCode(kode);
+    if (nk.length < 3) return;
+    if (!idx.has(nk)) idx.set(nk, { kode: String(kode).trim().toUpperCase(), names: new Set() });
+    if (nama) idx.get(nk).names.add(String(nama).trim().toUpperCase());
+  };
+  for (const t of allTransactions || []) if (t.kodePelanggan) tambah(t.kodePelanggan, t.customer);
+  for (const p of revenueDetail || []) if (p.kodePelanggan) tambah(p.kodePelanggan, p.customer);
+  for (const p of piutangDetail || []) if (p.kodePelanggan) tambah(p.kodePelanggan, p.customer);
+  for (const e of PIUTANG_LAMPAU) tambah(e.kodePelanggan, e.nama);
+
+  const adaPenanda = /\bkode\b|\bpelanggan\b|\bcustomer\b|\bcust\b|\bid\b/.test(nMsg);
+  const kata = String(message).split(/[\s,;:?!()]+/).filter(Boolean);
+  const hitKode = new Set();
+  for (let i = 0; i < kata.length; i++) {
+    let gabung = '';
+    for (let n = 0; n < 3 && i + n < kata.length; n++) {
+      gabung += kata[i + n];
+      const nk = normCode(gabung);
+      if (nk.length < 3 || !idx.has(nk)) continue;
+      if (/^\d+$/.test(nk) && !adaPenanda) continue;
+      hitKode.add(nk);
+    }
+  }
+  if (hitKode.size) {
+    const profil = [...hitKode].slice(0, 5).map((nk) => {
+      const e = idx.get(nk);
+      const tx = (allTransactions || []).filter((t) => normCode(t.kodePelanggan) === nk);
+      const bukanRetur = tx.filter((t) => !t.isRetur);
+      const invoiceUnik = new Set(bukanRetur.map((t) => t.invoice).filter(Boolean));
+      const tglTerakhir = tx.map((t) => parseFlexibleDate(t.tanggal)).filter(Boolean).sort((a, b) => b - a)[0];
+      const bayar = (revenueDetail || []).filter((p) => normCode(p.kodePelanggan) === nk);
+      const tglBayar = bayar.map((p) => parseFlexibleDate(p.tanggal)).filter(Boolean).sort((a, b) => b - a)[0];
+      const piut = (piutangDetail || []).filter((p) => normCode(p.kodePelanggan) === nk);
+      const lampau = PIUTANG_LAMPAU.find((x) => normCode(x.kodePelanggan) === nk);
+      return {
+        kodePelanggan: e.kode,
+        namaCustomer: [...e.names],
+        penjualan: {
+          jumlahInvoiceUnik: invoiceUnik.size,
+          totalNilai: bukanRetur.reduce((s, t) => s + t.amount, 0),
+          jumlahInvoiceRetur: new Set(tx.filter((t) => t.isRetur).map((t) => t.invoice)).size,
+          belanjaTerakhir: tglTerakhir ? tglTerakhir.toISOString().slice(0, 10) : null,
+        },
+        pembayaran: { jumlahPembayaran: bayar.length, totalDibayar: bayar.reduce((s, p) => s + p.amount, 0), bayarTerakhir: tglBayar ? tglBayar.toISOString().slice(0, 10) : null },
+        piutangBerjalan: { jumlahInvoice: piut.length, totalSisa: piut.reduce((s, p) => s + p.nilaiSisa, 0), invoices: piut.slice(0, 30) },
+        piutangLampau: lampau ? { perTahun: lampau.perTahun, totalPiutang: lampau.totalPiutang, tahunTerlama: lampau.tahunTerlama } : null,
+      };
+    });
+    return {
+      tipe: 'profilKode',
+      profil,
+      catatan: 'Profil customer pemilik kode, dihitung dari data tahun berjalan (kode pelanggan baru ada di data 2027). "totalNilai" = penjualan TANPA retur. Nol di semua bagian = kode terdaftar di arsip piutang lampau saja / belum ada transaksi tahun ini — katakan apa adanya.',
+    };
+  }
+
+  if (/\bkode\s+(pelanggan|customer|cust|plg)\b|\bid\s+(pelanggan|customer)\b|\bkode\b.{0,25}\b(pelanggan|customer)\b/.test(nMsg)) {
+    const namaKode = new Map();
+    for (const e of idx.values()) for (const nm of e.names) { if (!namaKode.has(nm)) namaKode.set(nm, new Set()); namaKode.get(nm).add(e.kode); }
+    const hits = bestCustomerNameMatches(nameWordsOf(message), [...namaKode.keys()].filter((c) => c.length >= 4), message);
+    return {
+      tipe: 'kodeDariNama',
+      hasil: hits.slice(0, 10).map((nm) => ({ customer: nm, kodePelanggan: [...namaKode.get(nm)] })),
+      catatan: hits.length
+        ? 'Kode pelanggan hasil pencocokan nama. Lebih dari satu kode untuk satu nama = customer tercatat dengan beberapa kode — sebutkan semuanya.'
+        : 'Tidak ada customer bernama itu yang punya kode pelanggan tercatat. Kode pelanggan baru ada di data transaksi/pembayaran/piutang 2027 dan arsip piutang lampau; transaksi tahun lalu tidak punya kode. Katakan terus terang, JANGAN mengarang kode.',
+    };
+  }
+  return null;
+}
+
+// ---- ARSIP TAHUN LALU ----
+// Selama TAHUN_AKTIF = 2026, tiap sinkron menyalin transaksi, pembayaran, dan piutang ke "arsip2026:*".
+// Begitu worker pindah ke 2027, salinan itu berhenti diperbarui (jadi membeku di sinkron terakhir 2026)
+// dan menjawab pertanyaan riwayat 2026 yang rinci. Satu-satunya kode yang menulis ke arsip ada di runSync.
+const ARSIP_KUNCI = ['transactions', 'revenue', 'piutang'];
+const ARSIP_TAHUN = 2026;
+
+function pertanyaanTentangArsip(message) {
+  return /\b2026\b|tahun (lalu|kemarin|sebelumnya)|setahun (yang )?lalu/.test(normText(message));
+}
+
+// Menjalankan pencari yang sama dengan data tahun berjalan, tetapi atas data arsip dan dengan "tahun
+// berjalan" = tahun arsip. Semua pencari sinkron; jam acuan dipasang lalu dilepas di finally.
+function jawabDariArsip(message, arsip, allStock, history) {
+  if (!arsip || !arsip.transactions) return null;
+  const tx = arsip.transactions;
+  const rev = arsip.revenue ? arsip.revenue.detail : [];
+  const piut = arsip.piutang ? arsip.piutang.detail : [];
+  const sebelum = ACUAN_WAKTU;
+  ACUAN_WAKTU = new Date(Date.UTC(ARSIP_TAHUN, 11, 31, 12, 0, 0));
+  try {
+    return {
+      tahun: ARSIP_TAHUN,
+      dibekukanPada: arsip.diperbarui || null,
+      catatan: `ARSIP ${ARSIP_TAHUN}: salinan beku data ${ARSIP_TAHUN} (transaksi, pembayaran, piutang per sinkron terakhir tahun itu, ${arsip.diperbarui || 'waktu tidak tercatat'}). Pakai field arsip* ini HANYA untuk riwayat ${ARSIP_TAHUN}; angka tahun berjalan tetap dari field biasa. Piutang arsip = posisi akhir ${ARSIP_TAHUN} (BUKAN posisi hari ini). Total/bulanan resmi ${ARSIP_TAHUN} ada di "perbandinganTahunSebelumnya".`,
+      arsipTransaksi: findTransactionMatches(message, tx),
+      arsipRetur: findReturTransactions(message, tx),
+      arsipPembayaran: findPaymentsByCustomer(message, rev, piut),
+      arsipPembayaranTanggal: findPaymentsByDate(message, rev, piut),
+      arsipPiutangCustomer: findPiutangByCustomer(message, piut),
+      arsipPiutangTertinggi: findTopPiutangCustomers(message, piut),
+      arsipInvoice: findInvoiceDetail(message, tx, rev, piut, allStock),
+      arsipPerforma: findPerformaPeriode(message, tx, rev, allStock),
+      arsipProdukSales: findProductSalesBreakdown(message, tx),
+      arsipPembeliProduk: findCustomerPembeliProduk(message, tx, allStock),
+      arsipCustomerAktif: findCustomerAktifPeriode(message, tx),
+    };
+  } finally {
+    ACUAN_WAKTU = sebelum;
+  }
+}
+
+// ---- FORM RETUR (tab khusus workbook 2027) ----
+// Kolom: NO, NO HP, Order Date, No Invoice, Kode Pelanggan, Nama Customer, Kode Barang, Quantity,
+// Amount, Payment, Company, Alasan Retur, Lokasi, Tanggal Terima Retur. NO HP sengaja tidak disimpan.
+// Baris dianggap isi hanya kalau punya No Invoice / Nama Customer / Kode Barang — sel nyasar (mis.
+// angka "90" di kolom Koli sheet Jul/Des 2027) tidak boleh jadi "retur palsu".
+function bacaFormRetur(csvRows) {
+  const header = (csvRows[0] || []).map((h) => (h || '').trim());
+  if (!header.includes('No Invoice') || !header.includes('Kode Barang')) {
+    throw new Error('FORM RETUR: judul kolom "No Invoice"/"Kode Barang" tidak ditemukan — kemungkinan gangguan ambil data atau kolom bergeser');
+  }
+  const items = [];
+  for (const r of rowsToObjects(csvRows, 0)) {
+    const noInvoice = (r['No Invoice'] || '').trim();
+    const customer = (r['Nama Customer'] || '').trim();
+    const kode = (r['Kode Barang'] || '').trim();
+    if (!noInvoice && !customer && !kode) continue;
+    items.push({
+      tanggalOrder: r['Order Date'] || '',
+      noInvoice,
+      kodePelanggan: r['Kode Pelanggan'] || '',
+      customer,
+      kode,
+      qty: toNumber(r['Quantity']),
+      amount: toNumber(r['Amount']),
+      payment: r['Payment'] || '',
+      company: (r['Company'] || '').trim().toUpperCase(),
+      alasan: (r['Alasan Retur'] || '').trim(),
+      lokasi: r['Lokasi'] || '',
+      tanggalTerimaRetur: r['Tanggal Terima Retur'] || '',
+    });
+  }
+  return { items };
+}
+
+// "Retur bulan ini?" / "alasan retur customer X?" / "retur KSFO028?" — dibaca dari tab FORM RETUR.
+// Hanya aktif di tahun yang punya tab itu (data null di 2026). Tanggal yang dipakai untuk
+// penyaringan = Tanggal Terima Retur, kalau belum diisi jatuh ke Order Date.
+function findFormRetur(message, data) {
+  if (!data || !Array.isArray(data.items)) return null;
+  const nMsg = normText(message);
+  if (!/\bretur\b|\breturn\b|\bdikembalikan\b|\bpengembalian\b|form retur/.test(nMsg)) return null;
+  if (!data.items.length) {
+    return {
+      sumber: 'Tab FORM RETUR (workbook 2027)',
+      kosong: true,
+      catatan: 'Tab FORM RETUR sudah ada tetapi BELUM ada satu pun baris retur yang diisi. Katakan terus terang belum ada retur tercatat di form retur — JANGAN mengarang.',
+    };
+  }
+  const tglRetur = (it) => parseFlexibleDate(it.tanggalTerimaRetur) || parseFlexibleDate(it.tanggalOrder);
+  let matched = data.items;
+  const filter = [];
+  const rangeMention = extractDateRangeMention(message);
+  const dateMention = !rangeMention ? extractAnyDateMention(message) : null;
+  if (rangeMention) {
+    matched = matched.filter((it) => {
+      const d = tglRetur(it);
+      return d && d.getMonth() + 1 === rangeMention.month && d.getFullYear() === rangeMention.year
+        && d.getDate() >= rangeMention.startDay && d.getDate() <= rangeMention.endDay;
+    });
+    filter.push('periode');
+  } else if (dateMention) {
+    matched = matched.filter((it) => {
+      const d = tglRetur(it);
+      return d && d.getDate() === dateMention.day && d.getMonth() + 1 === dateMention.month && d.getFullYear() === dateMention.year;
+    });
+    filter.push('tanggal');
+  } else {
+    const bulan = extractMonthMention(message);
+    if (bulan) {
+      matched = matched.filter((it) => {
+        const d = tglRetur(it);
+        return d && d.getMonth() + 1 === bulan.month && d.getFullYear() === bulan.year;
+      });
+      filter.push(`bulan ${bulan.month}/${bulan.year}`);
+    }
+  }
+  const company = /\bmki\b/.test(nMsg) ? 'MKI' : /\bcfn\b/.test(nMsg) ? 'CFN' : null;
+  if (company) { matched = matched.filter((it) => it.company === company); filter.push(`company ${company}`); }
+  // Kode barang: harus sama persis (atau awalan >=5 karakter) — kata biasa tidak boleh nyasar jadi kode.
+  const kataKode = extractKeywords(message).map(normCode).filter((k) => k.length >= 4 && /\d/.test(k));
+  if (kataKode.length) {
+    const cocok = matched.filter((it) => { const nk = normCode(it.kode); return kataKode.some((k) => nk === k || (k.length >= 5 && nk.startsWith(k))); });
+    if (cocok.length) { matched = cocok; filter.push('kode barang'); }
+  }
+  const namaSet = new Set(matched.map((it) => it.customer).filter(Boolean));
+  const msgWords = nameWordsOf(message);
+  const hitCustomer = [...namaSet].find((c) => c.length >= 4 && customerNameFuzzyMatch(msgWords, c));
+  if (hitCustomer) { matched = matched.filter((it) => it.customer === hitCustomer); filter.push(`customer ${hitCustomer}`); }
+  matched = [...matched].sort((a, b) => (tglRetur(b)?.getTime() || 0) - (tglRetur(a)?.getTime() || 0));
+  const perAlasan = {};
+  let totalQty = 0;
+  let totalAmount = 0;
+  for (const it of matched) {
+    const k = it.alasan || '(alasan belum diisi)';
+    perAlasan[k] = (perAlasan[k] || 0) + 1;
+    totalQty += Math.abs(it.qty);
+    totalAmount += Math.abs(it.amount);
+  }
+  return {
+    sumber: 'Tab FORM RETUR (workbook 2027)',
+    jumlahInvoiceUnik: new Set(matched.map((it) => it.noInvoice).filter(Boolean)).size,
+    jumlahBaris: matched.length,
+    totalQty,
+    totalNilai: totalAmount,
+    perAlasan: Object.entries(perAlasan).map(([alasan, jumlahBaris]) => ({ alasan, jumlahBaris })).sort((a, b) => b.jumlahBaris - a.jumlahBaris),
+    items: matched.slice(0, 100),
+    catatan: `${filter.length ? `Difilter: ${filter.join(', ')}. ` : 'Semua baris form retur (tanpa filter). '}Urut terbaru dulu. totalQty/totalNilai memakai nilai MUTLAK (tanda minus diabaikan). "Berapa banyak retur" = jumlahInvoiceUnik; jumlahBaris = baris produk.${matched.length > 100 ? ` Ditampilkan 100 terbaru dari ${matched.length}.` : ''}`,
+  };
+}
+
 function findPoGudangMatches(message, poItems) {
   if (!poItems || !poItems.length) return { items: [], note: '' };
   const nMsg = normText(message);
@@ -5039,6 +5284,10 @@ async function runSync(env) {
       // (confirmed: 9 case-variant names in the sheet == the exact 283-vs-274 discrepancy found).
       const customer = (r['Customer'] || '').trim().toUpperCase();
       const noInvoice = (r['No Invoice'] || '').trim();
+      // Baris penampung kosong (mis. Grand Data 2027 yang belum ada datanya cuma berisi "#N/A" di kolom
+      // tanggal) bukan transaksi: tanpa ini ia tercatat sebagai 1 transaksi "belum terkirim" dan 1 bulan
+      // "unknown". Transaksi sungguhan selalu punya nomor invoice, customer, atau kode barang.
+      if (!noInvoice && !customer && !kode && amount === 0) continue;
       const stage = (r['Stage'] || '').trim();
       const statusSameCutOff = (r['Status'] || '').trim(); // col H is actually "Same Day / Cut Off" status
       const ekspedisi = (r['Status (Ekspedisi)'] || '').trim();
@@ -5125,6 +5374,8 @@ async function runSync(env) {
         tanggal: r['Order Date'],
         invoice: noInvoice,
         customer,
+        // Kode Pelanggan (hanya ada di workbook 2027) — tidak ada di 2026, supaya MIRA bisa mencari lewat kode.
+        ...(kodePlgOf(r['Kode Pelanggan']) ? { kodePelanggan: kodePlgOf(r['Kode Pelanggan']) } : {}),
         kode,
         qty,
         amount,
@@ -5501,7 +5752,7 @@ async function runSync(env) {
       if (!byMonth[key]) byMonth[key] = { bulan: key, revenue: 0, pembayaran: 0 };
       byMonth[key].revenue += amount;
       byMonth[key].pembayaran += 1;
-      detail.push({ tanggal: r[RV.tgl], noFaktur: r[RV.faktur], customer: (r[RV.customer] || '').trim().toUpperCase(), amount, company: r[RV.company] });
+      detail.push({ tanggal: r[RV.tgl], noFaktur: r[RV.faktur], customer: (r[RV.customer] || '').trim().toUpperCase(), ...(RV.kodePlg != null && kodePlgOf(r[RV.kodePlg]) ? { kodePelanggan: kodePlgOf(r[RV.kodePlg]) } : {}), amount, company: r[RV.company] });
     }
     const monthly = Object.values(byMonth).sort((a, b) => a.bulan.localeCompare(b.bulan));
     const totalIni = monthly.reduce((s, m) => s + m.revenue, 0);
@@ -5569,6 +5820,22 @@ async function runSync(env) {
     summary.sources.poGudang = { ok: false, error: String(err) };
   }
 
+  // 2d) FORM RETUR — tab input retur khusus workbook 2027. Kosong itu SAH (belum ada retur), jadi
+  // tidak ada penjaga "0 baris = gangguan" seperti sumber lain; yang dijaga adalah judul kolomnya:
+  // kalau "No Invoice"/"Kode Barang" tak ada (halaman galat, kolom bergeser) data lama dipertahankan.
+  if (LAY.gidFormRetur) {
+    try {
+      const csv = await (await fetch(csvExportUrl(PERFORMANCE_SHEET_ID, LAY.gidFormRetur))).text();
+      const hasil = bacaFormRetur(parseCsv(csv));
+      await env.SHEET_CACHE.put('data:formRetur', JSON.stringify(hasil));
+      summary.sources.formRetur = { ok: true, baris: hasil.items.length };
+    } catch (err) {
+      summary.sources.formRetur = { ok: false, error: String(err) };
+    }
+  } else {
+    try { await env.SHEET_CACHE.delete('data:formRetur'); } catch {}
+  }
+
   // 3) Piutang / AR aging
   // This sheet has two side-by-side tables; columns A-J list every invoice (paid + unpaid),
   // columns L-S are the sheet's own pre-filtered "outstanding only" table (no Status column
@@ -5625,7 +5892,7 @@ async function runSync(env) {
         if (!byKategori[kategori]) byKategori[kategori] = { kategori, jumlahInvoice: 0, totalNilai: 0 };
         byKategori[kategori].jumlahInvoice += 1;
         byKategori[kategori].totalNilai += nilai;
-        detail.push({ tanggal: r[KI.tgl], noFaktur: r[KI.faktur], customer, nilaiSisa: nilai, agingHari, kategori, company });
+        detail.push({ tanggal: r[KI.tgl], noFaktur: r[KI.faktur], customer, ...(KI.kodePlg != null && kodePlgOf(r[KI.kodePlg]) ? { kodePelanggan: kodePlgOf(r[KI.kodePlg]) } : {}), nilaiSisa: nilai, agingHari, kategori, company });
       }
     }
     // Blok KIRI: SELURUH faktur, lunas maupun belum. Dipakai khusus audit penulisan & audit salah-input
@@ -5639,6 +5906,7 @@ async function runSync(env) {
         tanggal: r[KI.tgl],
         noFaktur,
         customer: (r[KI.customer] || '').trim().toUpperCase(),
+        ...(KI.kodePlg != null && kodePlgOf(r[KI.kodePlg]) ? { kodePelanggan: kodePlgOf(r[KI.kodePlg]) } : {}),
         nilaiSisa: toNumber(r[KI.sisa]),
         status: (r[KI.status] || '').trim(),
         company: (r[KI.company] || '').trim().toUpperCase(),
@@ -5668,6 +5936,26 @@ async function runSync(env) {
     summary.sources.kpi = { ok: true, orang: Array.isArray(kpi) ? kpi.length : undefined };
   } catch (err) {
     summary.sources.kpi = { ok: false, error: String(err) };
+  }
+
+  // Arsip tahun lalu: selama worker membaca workbook 2026, salin hasil sinkron (yang terakhir baik) ke
+  // "arsip2026:*". Saat pindah ke 2027 blok ini berhenti jalan, jadi arsip membeku di sinkron terakhir 2026.
+  // Tidak menyalin kalau transaksi kosong (gangguan ambil data) supaya arsip tak tertimpa yang kosong.
+  if (TAHUN_AKTIF === ARSIP_TAHUN) {
+    try {
+      const sumber = {};
+      for (const k of ARSIP_KUNCI) sumber[k] = await env.SHEET_CACHE.get(`data:${k}`);
+      const txOk = sumber.transactions && JSON.parse(sumber.transactions).length > 0;
+      if (txOk) {
+        for (const k of ARSIP_KUNCI) if (sumber[k]) await env.SHEET_CACHE.put(`arsip${ARSIP_TAHUN}:${k}`, sumber[k]);
+        await env.SHEET_CACHE.put(`arsip${ARSIP_TAHUN}:diperbarui`, summary.syncedAt);
+        summary.sources.arsip = { ok: true, tahun: ARSIP_TAHUN };
+      } else {
+        summary.sources.arsip = { ok: false, error: 'transaksi kosong — arsip tidak diperbarui' };
+      }
+    } catch (err) {
+      summary.sources.arsip = { ok: false, error: String(err) };
+    }
   }
 
   await env.SHEET_CACHE.put('lastSync', summary.syncedAt);
@@ -5708,7 +5996,7 @@ async function handleChat(request, env) {
     stockRaw, perfRaw, piutangRaw, kpiRaw, txRaw, wilayahRaw,
     revenueRaw, poGudangRaw, topProductsRaw, deliveryRaw, customerInsightsRaw, fo1coreRaw,
     yoyRaw, zonaWilayahRaw, dailyPerformanceRaw, stockMovementRaw, undeliveredRaw, customerBucketsRaw,
-    customerActivityRaw, targetHarianRaw, stockKodeMentahRaw, auditKolomGRaw, lastSync,
+    customerActivityRaw, targetHarianRaw, stockKodeMentahRaw, auditKolomGRaw, lastSync, formReturRaw,
   ] = await Promise.all([
     env.SHEET_CACHE.get('data:stock'),
     env.SHEET_CACHE.get('data:performance'),
@@ -5733,6 +6021,7 @@ async function handleChat(request, env) {
     env.SHEET_CACHE.get('data:stockKodeMentah'),
     env.SHEET_CACHE.get('data:auditKolomG'),
     env.SHEET_CACHE.get('lastSync'),
+    env.SHEET_CACHE.get('data:formRetur'),
   ]);
 
   let allStock = stockRaw ? JSON.parse(stockRaw) : [];
@@ -5763,6 +6052,7 @@ async function handleChat(request, env) {
   const stokMatch = findStockMatches(message, allStock, history);
   const txMatch = findTransactionMatches(message, allTransactions);
   const returMatch = findReturTransactions(message, allTransactions);
+  const formReturMatch = findFormRetur(message, TAHUN_AKTIF >= 2027 && formReturRaw ? JSON.parse(formReturRaw) : null);
   const wilayahMatch = findWilayahMatches(message, allWilayahEkspedisi);
   const piutangMatch = findPiutangByCustomer(message, piutangData?.detail);
 
@@ -5791,6 +6081,20 @@ async function handleChat(request, env) {
   const stockValueMatch = findStockValueSummary(message, allStock);
   const restockMatch = findRestockCandidates(message, topProductsRaw ? JSON.parse(topProductsRaw).byQty : null, allStock);
   const revenueData = revenueRaw ? JSON.parse(revenueRaw) : null;
+  const kodePelangganMatch = findCustomerByKode(message, allTransactions, revenueData?.detail, piutangData?.detail);
+  // Riwayat tahun lalu (mis. 2026 saat worker sudah di 2027): dijawab dari arsip beku, bukan data berjalan.
+  let arsipJawaban = null;
+  if (TAHUN_AKTIF > ARSIP_TAHUN && pertanyaanTentangArsip(message)) {
+    const [aTx, aRev, aPiut, aWaktu] = await Promise.all([
+      env.SHEET_CACHE.get(`arsip${ARSIP_TAHUN}:transactions`),
+      env.SHEET_CACHE.get(`arsip${ARSIP_TAHUN}:revenue`),
+      env.SHEET_CACHE.get(`arsip${ARSIP_TAHUN}:piutang`),
+      env.SHEET_CACHE.get(`arsip${ARSIP_TAHUN}:diperbarui`),
+    ]);
+    arsipJawaban = aTx
+      ? jawabDariArsip(message, { transactions: JSON.parse(aTx), revenue: aRev ? JSON.parse(aRev) : null, piutang: aPiut ? JSON.parse(aPiut) : null, diperbarui: aWaktu }, allStock, history)
+      : { tahun: ARSIP_TAHUN, tersedia: false, catatan: `Arsip ${ARSIP_TAHUN} belum tersimpan di server, jadi riwayat rinci ${ARSIP_TAHUN} tidak bisa dijawab. Katakan terus terang; total bulanan ${ARSIP_TAHUN} masih ada di "perbandinganTahunSebelumnya".` };
+  }
   const perfData = perfRaw ? JSON.parse(perfRaw) : null;
   const pencapaianMatch = findPencapaianRingkasan(message, perfData?.performance, revenueData?.monthly, perfData?.totalSalesIni, revenueData?.totalIni, allTransactions, revenueData?.detail);
   // Parsed ONCE and reconciled once — previously yoyRaw was JSON.parse'd separately at three call
@@ -5903,6 +6207,9 @@ async function handleChat(request, env) {
     rekorCabang: rekorMatch,
     qtyKoliEkspedisiPerPeriode: logistikHarianMatch,
     returRelevan: returMatch,
+    formReturRelevan: formReturMatch,
+    kodePelangganRelevan: kodePelangganMatch,
+    arsipTahunLalu: arsipJawaban,
     wilayahEkspedisiRelevan: wilayahMatch,
     topProduk: wantsTopProduk && topProductsRaw ? enrichTopProdukWithNama(JSON.parse(topProductsRaw), allStock) : null,
     topProdukPerBulan: findTopProdukByMonth(message, allTransactions, allStock),
@@ -6009,6 +6316,9 @@ Aturan:
 - "Nama X cocok ke BEBERAPA customer berbeda" di "transaksiCatatan" (atau catatan sejenis di field lain) → JANGAN pilih satu sendiri, tanya balik ke user sebutkan semua nama kandidat yang ada di catatan itu supaya user bisa pilih mana yang dimaksud.
 - INVOICE/TRANSAKSI = INVOICE UNIK bukan jumlah baris, RETUR TIDAK DIHITUNG: satu invoice bisa banyak baris (kode beda, invoice sama) — hitung nilai UNIK di field "invoice", jangan hitung baris array (dobel-hitung produk dalam 1 invoice). Hitung sendiri dari "transaksiRelevan" → buang dulu baris "isRetur":true (retur = pembalikan, bukan transaksi baru). Field yang SUDAH invoice-unik-tanpa-retur (pakai langsung): "performa"/"targetPerformaHarianBulanan" (transaksi/invoiceUnik/bulan), "deliveryOverview" (sameDayCount/cutOffCount/handCarryCount/pihakKetigaCount/byEkspedisi), "wilayahEkspedisiRelevan"/topWilayah/"zonaWilayahRelevan" (jumlahTransaksi/total per wilayah — semua sudah tanpa retur dan SATU sumber, jangan pernah sebut dua angka berbeda untuk wilayah yang sama), "customerInsights"/"daftarNamaCustomerPerBucket" (invoiceUnik/customer). Pertanyaan retur sendiri → JANGAN pakai field ini (sudah exclude retur), pakai "returRelevan". "amount"/"qty" produk (mis. "topProduk") TETAP per baris (memang benar per unit produk).
 - RETUR khusus (mis. "retur bulan ini", "retur customer X") → "returRelevan" (bisa dipersempit tanggal/customer). "Berapa BANYAK retur" → WAJIB "jumlahInvoiceUnikRetur" (invoice retur beda), JANGAN "jumlahBarisRetur" (baris produk) kecuali diminta rincian per baris. "catatan" jelaskan kriteria deteksi.
+- FORM RETUR (tab khusus 2027): kalau "formReturRelevan" TIDAK null → itu sumber utama pertanyaan retur (jumlah, ALASAN retur, lokasi, tanggal terima, nilai) — sudah dihitung & disaring, sebut "sumber"-nya. "kosong":true → form retur belum diisi, katakan terus terang belum ada retur tercatat. "returRelevan" (retur dari nomor invoice "R-"/nilai negatif di sheet bulanan) adalah catatan TERPISAH: kalau keduanya berisi, sebut sebagai dua sumber berbeda, JANGAN dijumlahkan; kalau hanya satu berisi, pakai yang itu. "Berapa banyak retur" → "jumlahInvoiceUnik". Alasan retur → "perAlasan" + "alasan" tiap baris, jangan mengarang alasan yang tidak tertulis.
+- KODE PELANGGAN (mis. "kode C001", "MKS-011", "kode pelanggan Budi apa?") → "kodePelangganRelevan". "tipe":"profilKode" → sajikan tiap "profil": nama customer, penjualan (invoice unik, total nilai tanpa retur, belanja terakhir), pembayaran, piutang berjalan, dan "piutangLampau" kalau ada. "tipe":"kodeDariNama" → sebut kode tiap customer di "hasil"; "hasil" kosong → katakan terus terang kodenya tidak tercatat, JANGAN mengarang kode. Setiap baris transaksi/pembayaran/piutang tahun berjalan juga membawa field "kodePelanggan" kalau ada — sebutkan kodenya saat relevan. Transaksi tahun lalu belum punya kode pelanggan.
+- RIWAYAT TAHUN LALU (customer/invoice/pembayaran/piutang tahun sebelumnya, mis. "belanja Budi tahun lalu", "piutang X waktu itu") → "arsipTahunLalu". Itu salinan BEKU data tahun lalu: baca "catatan"-nya dan sebut bahwa angkanya dari arsip tahun lalu (posisi akhir tahun itu, bukan posisi hari ini). Isinya field berawalan "arsip" (arsipTransaksi, arsipPembayaran, arsipPiutangCustomer, arsipInvoice, arsipPerforma, dst) yang dibaca SAMA seperti padanan tahun berjalannya (transaksiRelevan, pembayaranRelevan, piutangRelevan, detailInvoice, performaPeriode, ...). "tersedia":false → arsip belum ada, katakan terus terang. Pertanyaan yang membandingkan dua tahun → sebut tiap angka dari sumbernya masing-masing (tahun lalu dari "arsipTahunLalu", tahun berjalan dari field biasa), JANGAN dicampur atau dijumlahkan. Total & bulanan resmi tahun lalu → "perbandinganTahunSebelumnya".
 - Piutang (belum dibayar) customer tertentu → WAJIB "piutangRelevan" (rincian per invoice); field umum "piutang" cuma total per kategori umur GABUNGAN SELURUH CABANG, tak ada rincian per customer — JANGAN PERNAH pakai angka dari "piutang" untuk pertanyaan piutang SATU customer, walau "piutangRelevan" null/kosong (itu berarti customer itu tidak punya piutang tercatat, BUKAN alasan menyamarkan angka total cabang seolah itu piutang orang tersebut — kalau "piutangRelevan" null/kosong, katakan jujur "tidak ada piutang tercatat", titik, jangan tambal pakai field lain). Beda dari "pembayaranRelevan" (sudah bayar). "piutangRelevan"/"pembayaranRelevan" berisi "customerCandidatesAmbiguous" (bukan "customer"/"invoices" seperti biasa) → nama yang ditanya cocok ke BEBERAPA customer nyata sekaligus, sebutkan semua nama di "customerCandidatesAmbiguous" dan tanya balik yang mana dimaksud, JANGAN pilih satu sendiri. User menjawab follow-up MEMILIH salah satu nama (termasuk menolak nama lain, mis. "X bukan Y") → pertanyaan itu SUDAH terjawab lewat "piutangRelevan"/"pembayaranRelevan" yang baru (sistem sudah paham penolakannya), TINGGAL jawab pakai data customer yang dipilih user — jangan tanya ulang atau bingung lagi.
 - "Customer piutang tertinggi/terbesar" → "piutangCustomerTertinggi" (top10, sudah urut). Null padahal ditanya → kata kunci tak terdeteksi, minta user pertegas.
 - KATEGORI UMUR PIUTANG (AGING) BAKU, WAJIB konsisten: "0-30 Hari", "30-45 Hari", "45-60 Hari", "> 60 Hari" (definisi resmi dashboard dari kolom Aging/hari — BUKAN kategori lama "14-30"/"0-13" yang sudah tak dipakai). Kategori tertentu, ambang bebas (mis. "di atas 90 hari"), ATAU superlatif tanpa angka (mis. "piutang paling lama menunggak"/"terlama"/"terdekat jatuh tempo") → "piutangPerKategoriUmur" ("daftar" = customer+noFaktur+nilaiSisa+agingHari+tanggal, beda dari "piutang.byKategori" yang cuma total tanpa nama) — sebutkan nama customer, bukan cuma total. "kategori" di hasil = salah satu 4 kategori baku, ambang bebas, atau label superlatif ("Paling lama menunggak"/"Paling dekat jatuh tempo").
@@ -6073,7 +6383,15 @@ Aturan:
 - Data disinkron terakhir: ${lastSync || 'belum pernah sync'}.
 
 DATA KONTEKS (JSON):
-`) + JSON.stringify(context, (k, v) => ((k === 'catatan' || k === 'cakupan' || k === 'periode') ? yz(v) : v));
+`) + (() => {
+    // Blok arsip memuat tahun 2026 yang BENAR; yz() akan mengubahnya jadi 2027, jadi ia disisipkan
+    // setelah penyaringan (lewat penanda), tidak ikut ditulis ulang.
+    const arsipApaAdanya = context.arsipTahunLalu;
+    if (arsipApaAdanya) context.arsipTahunLalu = '@@ARSIP2026@@';
+    let hasil = JSON.stringify(context, (k, v) => ((k === 'catatan' || k === 'cakupan' || k === 'periode') ? yz(v) : v));
+    if (arsipApaAdanya) hasil = hasil.replace('"@@ARSIP2026@@"', () => JSON.stringify(arsipApaAdanya));
+    return hasil;
+  })();
 
   const contents = [
     ...history
