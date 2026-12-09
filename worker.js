@@ -13,7 +13,57 @@
 
 // ---- Known public data sources (verified working against the live "Sistem Integrasi Makassar 2026"
 // and "KPI Personel Cabang MKS" spreadsheets — see README.md if these ever need to change) ----
-const PERFORMANCE_SHEET_ID = '1_uou6JDGV-Tm80oALMrduuj9ZIVWM1r9ppuQsYq7_qo';
+// ---- SAKLAR TAHUN DATA ----
+// Satu pengaturan (var TAHUN_AKTIF di wrangler.toml; default 2026) menentukan workbook mana yang
+// dibaca. 2026 = workbook "Sistem Integrasi Makassar 2026"; 2027 = workbook "Makassar 2027", yang
+// susunan kolomnya berbeda (Kode Pelanggan disisipkan di Rev SUM / AR / Grand Data, blok Sales SUM
+// bergeser). Perbedaan itu dikumpulkan di LAYOUT supaya sisa kode tidak perlu tahu tahun berapa.
+// Saat tahun aktif 2027, workbook 2026 tetap dibaca (read-only) hanya sebagai pembanding tahun lalu.
+const SHEET_2026 = '1_uou6JDGV-Tm80oALMrduuj9ZIVWM1r9ppuQsYq7_qo';
+const SHEET_2027 = '1J3YJaE0L9s1HWFr-djaIGAHM8Rgbqjs2SEqdBNS9IGI';
+const LAYOUT = {
+  2026: {
+    sheetId: SHEET_2026,
+    // Rev SUM: A Payment Date, B No Faktur, C Customer, D Pelunasan, E Company
+    revSum: { tgl: 0, faktur: 1, customer: 2, amount: 3, company: 4 },
+    // AR: blok KANAN (L-S) = daftar piutang berjalan resmi; blok KIRI (A-J) = semua faktur
+    arKanan: { tgl: 11, faktur: 12, customer: 13, sisa: 15, aging: 16, company: 18 },
+    arKiri: { tgl: 0, faktur: 1, customer: 2, sisa: 4, status: 8, company: 9 },
+    arKananResmi: true,
+    // Sales SUM blok YoY: kolom nama bulan, target, lalu nilai-nilai (indeks 0-based)
+    yoy: { bulan: 44, target: 45, revLalu: 47, revIni: 49, salesLalu: 51, salesIni: 53 },
+  },
+  2027: {
+    sheetId: SHEET_2027,
+    // Rev SUM 2027: A Payment Date, B No Faktur, C Kode Pelanggan, D Customer, E Pelunasan, F Company
+    revSum: { tgl: 0, faktur: 1, customer: 3, amount: 4, company: 5 },
+    // AR 2027: blok kiri A-K = Tanggal, No Faktur, Kode Pelanggan, Nama, Nilai Faktur, Sisa Saldo,
+    // Paid, Aging, Kategori, Status, Company. Blok kanan (M-W) tidak punya kolom sisa saldo, jadi
+    // piutang berjalan diambil dari blok kiri dengan Status bukan "Lunas" (sama seperti dashboard 2027).
+    arKanan: null,
+    arKiri: { tgl: 0, faktur: 1, customer: 3, nilai: 4, sisa: 5, aging: 7, status: 9, company: 10 },
+    arKananResmi: false,
+    yoy: { bulan: 38, target: 39, revLalu: 41, revIni: 43, salesLalu: 45, salesIni: 47 },
+  },
+};
+let TAHUN_AKTIF = 2026;
+let PERFORMANCE_SHEET_ID = SHEET_2026;
+let LAY = LAYOUT[2026];
+function setTahunAktif(env) {
+  const t = parseInt(env && env.TAHUN_AKTIF, 10);
+  TAHUN_AKTIF = LAYOUT[t] ? t : 2026;
+  LAY = LAYOUT[TAHUN_AKTIF];
+  PERFORMANCE_SHEET_ID = LAY.sheetId;
+}
+// Ganti tahun yang tertulis di teks prompt/catatan (tahun aktif -> TAHUN_AKTIF, tahun lalu -> TAHUN_AKTIF-1).
+// Satu lintasan supaya tidak saling menimpa; "2015-2025" (arsip piutang lampau) sengaja dilindungi.
+function yz(text) {
+  if (typeof text !== 'string' || TAHUN_AKTIF === 2026) return text;
+  const lindung = [];
+  const aman = text.replace(/2015\s*(?:-|sd|s\/d)\s*2025/g, (m) => { lindung.push(m); return '@@P' + (lindung.length - 1) + '@@'; });
+  const hasil = aman.replace(/2026|2025/g, (y) => String(y === '2026' ? TAHUN_AKTIF : TAHUN_AKTIF - 1));
+  return hasil.replace(/@@P(\d+)@@/g, (_, n) => lindung[Number(n)]);
+}
 const GIDS = {
   grandData: '1703817529', // Grand Data 2026 — line-item transactions (= SALES, order amount)
   stock: '507949843',      // Stock GD MKS — product/stock by SKU
@@ -376,7 +426,7 @@ MODE GRAFIK/CHART — aktif kalau user minta grafik/chart/diagram/visualisasi/tr
   {"type":"bar","title":"Komparasi Sales 2025 vs 2026 & Target","labels":["Jan","Feb"],"datasets":[{"label":"Sales 2025","peran":"tahunLalu","data":[1,2]},{"label":"Sales 2026","peran":"sales","data":[3,4]},{"label":"Target","peran":"target","type":"line","data":[5,5]}]}
   \`\`\`
 - SETIAP angka di "data" WAJIB persis sama dengan angka yang sudah kamu sebutkan/hitung dari DATA KONTEKS — JANGAN PERNAH mengarang angka baru khusus untuk chart.
-- Kalau user minta perbandingan dengan tahun lalu, ambil dari "perbandinganTahunSebelumnya.months" (sales2025/sales2026/rev2025/rev2026/targetSalesRevenue). Bulan yang belum berjalan di 2026 tetap ditulis 0, jangan dibuang.
+- Kalau user minta perbandingan dengan tahun lalu, ambil dari "perbandinganTahunSebelumnya.months" (salesLalu/salesIni/revLalu/revIni/targetSalesRevenue). Bulan yang belum berjalan di 2026 tetap ditulis 0, jangan dibuang.
 - Kalau data yang diminta tidak cukup untuk digrafikkan (mis. cuma 1 angka tunggal, bukan deret waktu atau perbandingan kategori), JANGAN paksa buat blok chart — cukup jawab teks biasa saja.
 - Setelah grafik tampil, di bawahnya ADA tombol "Kirim gambar" dan "Simpan" di aplikasi. Jadi kalau user minta dikirimi gambar, buat grafiknya lalu beri tahu tombol itu — jangan bilang kamu tidak bisa mengirim gambar.
 
@@ -1662,7 +1712,7 @@ function findRestockCandidates(message, topProductsByQty, allStock) {
       return {
         kode: tp.kode,
         nama: stockItem.nama,
-        qtyTerjual2026: tp.qty,
+        qtyTerjualIni: tp.qty,
         stokSaatIni: stockItem.stokTotal,
         rataRataTerjualPerBulan: Math.round(avgMonthlyQty * 10) / 10,
         perkiraanBulanStokHabis: bulanStokTersisa === null ? null : Math.round(bulanStokTersisa * 10) / 10,
@@ -2738,7 +2788,7 @@ function findRekor(message, allTransactions, paymentDetail, yoy) {
 
   const mintaHarian = /\bharian\b|per hari|dalam 1 hari|dalam sehari|satu hari/.test(nMsg);
   const mintaBulanan = /\bbulanan\b|per bulan|dalam 1 bulan|dalam sebulan|satu bulan/.test(nMsg);
-  const mintaTumbuh = /pertumbuhan|growth|dibanding.*2025|vs.*2025/.test(nMsg);
+  const mintaTumbuh = /pertumbuhan|growth|dibanding.*202[56]|vs.*202[56]/.test(nMsg);
 
   const NAMA_BLN = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
   const puncak = (peta, ambil) => {
@@ -2775,21 +2825,21 @@ function findRekor(message, allTransactions, paymentDetail, yoy) {
   const revenueHarian = puncak(revHari, (x) => x.revenue);
 
   // ---- bulanan: invoice unik hanya 2026, sales & revenue dua tahun ----
-  const perBulan2026 = new Map();
+  const perBulanIni = new Map();
   for (const t of allTransactions || []) {
     const d = parseFlexibleDate(t && t.tanggal);
     if (!d) continue;
     const kunci = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-    if (!perBulan2026.has(kunci)) perBulan2026.set(kunci, { bulan: `${NAMA_BLN[d.getMonth()]} ${d.getFullYear()}`, kunci, invoiceSet: new Set() });
-    if (t.invoice && !t.isRetur) perBulan2026.get(kunci).invoiceSet.add(t.invoice);
+    if (!perBulanIni.has(kunci)) perBulanIni.set(kunci, { bulan: `${NAMA_BLN[d.getMonth()]} ${d.getFullYear()}`, kunci, invoiceSet: new Set() });
+    if (t.invoice && !t.isRetur) perBulanIni.get(kunci).invoiceSet.add(t.invoice);
   }
-  for (const b of perBulan2026.values()) { b.jumlahInvoiceUnik = b.invoiceSet.size; delete b.invoiceSet; }
-  const invoiceBulanan = puncak(perBulan2026, (x) => x.jumlahInvoiceUnik);
+  for (const b of perBulanIni.values()) { b.jumlahInvoiceUnik = b.invoiceSet.size; delete b.invoiceSet; }
+  const invoiceBulanan = puncak(perBulanIni, (x) => x.jumlahInvoiceUnik);
 
   const bulanDuaTahun = new Map();
   for (const m of (yoy && yoy.months) || []) {
-    if (m.sales2025 || m.rev2025) bulanDuaTahun.set(`2025-${m.monthIdx}`, { bulan: `${m.label} 2025`, sales: m.sales2025 || 0, revenue: m.rev2025 || 0 });
-    if (m.sales2026 || m.rev2026) bulanDuaTahun.set(`2026-${m.monthIdx}`, { bulan: `${m.label} 2026`, sales: m.sales2026 || 0, revenue: m.rev2026 || 0 });
+    if (m.salesLalu || m.revLalu) bulanDuaTahun.set(`${TAHUN_AKTIF - 1}-${m.monthIdx}`, { bulan: `${m.label} ${TAHUN_AKTIF - 1}`, sales: m.salesLalu || 0, revenue: m.revLalu || 0 });
+    if (m.salesIni || m.revIni) bulanDuaTahun.set(`${TAHUN_AKTIF}-${m.monthIdx}`, { bulan: `${m.label} ${TAHUN_AKTIF}`, sales: m.salesIni || 0, revenue: m.revIni || 0 });
   }
   const salesBulanan = puncak(bulanDuaTahun, (x) => x.sales);
   const revenueBulanan = puncak(bulanDuaTahun, (x) => x.revenue);
@@ -2797,10 +2847,10 @@ function findRekor(message, allTransactions, paymentDetail, yoy) {
   // ---- rekor pertumbuhan per bulan dibanding bulan yang sama 2025 ----
   const tumbuh = [];
   for (const m of (yoy && yoy.months) || []) {
-    if (!m.sales2026 && !m.rev2026) continue;
-    const s = m.sales2025 > 0 ? ((m.sales2026 - m.sales2025) / m.sales2025) * 100 : null;
-    const r = m.rev2025 > 0 ? ((m.rev2026 - m.rev2025) / m.rev2025) * 100 : null;
-    tumbuh.push({ bulan: m.label, sales2025: m.sales2025, sales2026: m.sales2026, pertumbuhanSalesPersen: s, rev2025: m.rev2025, rev2026: m.rev2026, pertumbuhanRevenuePersen: r });
+    if (!m.salesIni && !m.revIni) continue;
+    const s = m.salesLalu > 0 ? ((m.salesIni - m.salesLalu) / m.salesLalu) * 100 : null;
+    const r = m.revLalu > 0 ? ((m.revIni - m.revLalu) / m.revLalu) * 100 : null;
+    tumbuh.push({ bulan: m.label, salesLalu: m.salesLalu, salesIni: m.salesIni, pertumbuhanSalesPersen: s, revLalu: m.revLalu, revIni: m.revIni, pertumbuhanRevenuePersen: r });
   }
   const tertinggiSales = [...tumbuh].filter((x) => x.pertumbuhanSalesPersen != null).sort((a, b) => b.pertumbuhanSalesPersen - a.pertumbuhanSalesPersen)[0] || null;
   const tertinggiRev = [...tumbuh].filter((x) => x.pertumbuhanRevenuePersen != null).sort((a, b) => b.pertumbuhanRevenuePersen - a.pertumbuhanRevenuePersen)[0] || null;
@@ -3868,19 +3918,19 @@ function selaraskanYoyBulanBerjalan(yoy, perfData, revenueData) {
     if (m.monthIdx !== idxBulan) return m;
     const baru = { ...m };
     const catatan = {};
-    if (Number.isFinite(salesLedger) && salesLedger !== m.sales2026) {
-      catatan.sales = { sheet: m.sales2026, dipakai: salesLedger };
-      baru.sales2026 = salesLedger;
+    if (Number.isFinite(salesLedger) && salesLedger !== m.salesIni) {
+      catatan.sales = { sheet: m.salesIni, dipakai: salesLedger };
+      baru.salesIni = salesLedger;
     }
-    if (Number.isFinite(revLedger) && revLedger !== m.rev2026) {
-      catatan.revenue = { sheet: m.rev2026, dipakai: revLedger };
-      baru.rev2026 = revLedger;
+    if (Number.isFinite(revLedger) && revLedger !== m.revIni) {
+      catatan.revenue = { sheet: m.revIni, dipakai: revLedger };
+      baru.revIni = revLedger;
     }
     if (Object.keys(catatan).length) diselaraskan = { bulan: m.label, ...catatan };
     return baru;
   });
-  const totalSales2026 = months.reduce((s, m) => s + (m.sales2026 || 0), 0);
-  const totalRev2026 = months.reduce((s, m) => s + (m.rev2026 || 0), 0);
+  const totalSalesIni = months.reduce((s, m) => s + (m.salesIni || 0), 0);
+  const totalRevIni = months.reduce((s, m) => s + (m.revIni || 0), 0);
   const growthPct = (curr, prev) => (prev > 0 ? ((curr - prev) / prev) * 100 : null);
 
   // "Pertumbuhan dibanding tahun lalu" must ALWAYS mean like-for-like months. Dividing a
@@ -3890,32 +3940,32 @@ function selaraskanYoyBulanBerjalan(yoy, perfData, revenueData) {
   // object is sent on strategy questions too, where the raw full-year ratio was the only growth
   // number in sight and was quoted as fact. The fair figure now owns the plain name; the
   // part-vs-full ratio keeps a name that says what it is.
-  const sudahLewat = months.filter((m) => (m.sales2026 || 0) > 0 || (m.rev2026 || 0) > 0);
-  const setara2025Sales = sudahLewat.reduce((s, m) => s + (m.sales2025 || 0), 0);
-  const setara2026Sales = sudahLewat.reduce((s, m) => s + (m.sales2026 || 0), 0);
-  const setara2025Rev = sudahLewat.reduce((s, m) => s + (m.rev2025 || 0), 0);
-  const setara2026Rev = sudahLewat.reduce((s, m) => s + (m.rev2026 || 0), 0);
+  const sudahLewat = months.filter((m) => (m.salesIni || 0) > 0 || (m.revIni || 0) > 0);
+  const setaraLaluSales = sudahLewat.reduce((s, m) => s + (m.salesLalu || 0), 0);
+  const setaraIniSales = sudahLewat.reduce((s, m) => s + (m.salesIni || 0), 0);
+  const setaraLaluRev = sudahLewat.reduce((s, m) => s + (m.revLalu || 0), 0);
+  const setaraIniRev = sudahLewat.reduce((s, m) => s + (m.revIni || 0), 0);
 
   const hasil = {
     ...yoy,
     months,
-    totalSales2026,
-    totalRev2026,
-    growthSalesPersen: growthPct(setara2026Sales, setara2025Sales),
-    growthRevPersen: growthPct(setara2026Rev, setara2025Rev),
+    totalSalesIni,
+    totalRevIni,
+    growthSalesPersen: growthPct(setaraIniSales, setaraLaluSales),
+    growthRevPersen: growthPct(setaraIniRev, setaraLaluRev),
     pertumbuhanPeriodeSetara: {
       bulanDibandingkan: sudahLewat.map((m) => m.label),
-      sales: { tahun2025: setara2025Sales, tahun2026: setara2026Sales, persen: growthPct(setara2026Sales, setara2025Sales) },
-      revenue: { tahun2025: setara2025Rev, tahun2026: setara2026Rev, persen: growthPct(setara2026Rev, setara2025Rev) },
+      sales: { tahunLalu: setaraLaluSales, tahunIni: setaraIniSales, persen: growthPct(setaraIniSales, setaraLaluSales) },
+      revenue: { tahunLalu: setaraLaluRev, tahunIni: setaraIniRev, persen: growthPct(setaraIniRev, setaraLaluRev) },
       catatan: 'INI angka pertumbuhan yang sah — hanya bulan yang sudah berjalan di 2026 dibanding bulan yang sama di 2025.',
     },
     pertumbuhanTidakSetaraJanganDipakai: {
-      sales: growthPct(totalSales2026, yoy.totalSales2025),
-      revenue: growthPct(totalRev2026, yoy.totalRev2025),
+      sales: growthPct(totalSalesIni, yoy.totalSalesLalu),
+      revenue: growthPct(totalRevIni, yoy.totalRevLalu),
       catatan: '2025 setahun PENUH dibanding 2026 yang baru berjalan sebagian. JANGAN dipakai menyimpulkan naik/turun, dan jangan disebut tanpa menjelaskan ketidaksetaraannya.',
     },
-    achievementSalesPersen: yoy.totalTarget > 0 ? (totalSales2026 / yoy.totalTarget) * 100 : null,
-    achievementRevPersen: yoy.totalTarget > 0 ? (totalRev2026 / yoy.totalTarget) * 100 : null,
+    achievementSalesPersen: yoy.totalTarget > 0 ? (totalSalesIni / yoy.totalTarget) * 100 : null,
+    achievementRevPersen: yoy.totalTarget > 0 ? (totalRevIni / yoy.totalTarget) * 100 : null,
   };
   if (diselaraskan) {
     hasil.catatanPenyelarasan = `Angka bulan berjalan (${diselaraskan.bulan}) diambil dari buku transaksi yang hidup, bukan dari kolom rekap sheet yang belum tersegarkan. Pakai angka ini; jangan sebut angka lain untuk bulan yang sama.`;
@@ -3995,8 +4045,8 @@ function findSisaTarget(message, yoy, dailyPerfTargets, targetHarian) {
     return {
       lingkup: 'tahunan',
       periode: `${tahunIni} (realisasi s.d. hari ini vs target setahun penuh)`,
-      sales: hitung(yoy.totalTarget, yoy.totalSales2026),
-      revenue: hitung(yoy.totalTarget, yoy.totalRev2026),
+      sales: hitung(yoy.totalTarget, yoy.totalSalesIni),
+      revenue: hitung(yoy.totalTarget, yoy.totalRevIni),
       invoiceUnik: targetInvoiceBulanan
         ? { ...hitung(targetInvoiceBulanan * 12, realisasiInvoice), catatanTarget: `Target setahun ini DITURUNKAN dari target bulanan ${targetInvoiceBulanan} invoice x 12 bulan — bukan angka tahunan yang tercatat langsung, sebutkan itu apa adanya.` }
         : null,
@@ -4016,8 +4066,8 @@ function findSisaTarget(message, yoy, dailyPerfTargets, targetHarian) {
   return {
     lingkup: 'bulanan',
     periode: `${row.label} ${year}`,
-    sales: hitung(row.targetSalesRevenue, row.sales2026),
-    revenue: hitung(row.targetSalesRevenue, row.rev2026),
+    sales: hitung(row.targetSalesRevenue, row.salesIni),
+    revenue: hitung(row.targetSalesRevenue, row.revIni),
     invoiceUnik: perfRow ? hitung(perfRow.targetInvoice, perfRow.invoiceUnik) : null,
     catatan:
       'Target Rupiah SATU angka dipakai untuk Sales DAN Revenue (memang begitu di sumbernya). Semua "sisa" SUDAH dihitung — jangan hitung ulang manual. Tiap ukuran juga punya "perPersenTarget": sisa yang perlu dikejar untuk menyentuh 60/70/80/90/100 persen dari target penuh. Kalau user menyebut persentase tertentu, entri yang "diminta":true adalah yang dia maksud — sajikan itu lebih dulu. ' +
@@ -4080,7 +4130,7 @@ function extractRentangBulan(message) {
 function findPerbandinganTahun(message, yoy) {
   if (!yoy || !Array.isArray(yoy.months)) return null;
   const nMsg = normText(message);
-  const wants = /tahun lalu|tahun sebelumnya|\b2025\b|yoy|year.?on.?year|pertumbuhan|growth|dibanding.*tahun|tahun.*dibanding/.test(nMsg);
+  const wants = /tahun lalu|tahun sebelumnya|\b202[56]\b|yoy|year.?on.?year|pertumbuhan|growth|dibanding.*tahun|tahun.*dibanding/.test(nMsg);
   if (!wants) return null;
 
   const beda = (a, b) => ({
@@ -4098,19 +4148,19 @@ function findPerbandinganTahun(message, yoy) {
     return {
       lingkup: 'bulan',
       periode: `${bulanDisebut.label} 2025 vs ${bulanDisebut.label} 2026`,
-      sales: beda(bulanDisebut.sales2025, bulanDisebut.sales2026),
-      revenue: beda(bulanDisebut.rev2025, bulanDisebut.rev2026),
+      sales: beda(bulanDisebut.salesLalu, bulanDisebut.salesIni),
+      revenue: beda(bulanDisebut.revLalu, bulanDisebut.revIni),
       catatan:
         'Angka 2025 dan 2026 untuk bulan yang sama, sudah dibandingkan — jangan hitung ulang. ' +
         'Bulan tahun BERJALAN yang belum lewat penuh wajar lebih kecil karena baru sebagian bulan; sebutkan itu kalau relevan, jangan langsung disimpulkan sebagai penurunan kinerja.',
     };
   }
 
-  const sudahLewat = yoy.months.filter((m) => (m.sales2026 || 0) > 0 || (m.rev2026 || 0) > 0);
-  const ytd2025Sales = sudahLewat.reduce((s, m) => s + (m.sales2025 || 0), 0);
-  const ytd2026Sales = sudahLewat.reduce((s, m) => s + (m.sales2026 || 0), 0);
-  const ytd2025Rev = sudahLewat.reduce((s, m) => s + (m.rev2025 || 0), 0);
-  const ytd2026Rev = sudahLewat.reduce((s, m) => s + (m.rev2026 || 0), 0);
+  const sudahLewat = yoy.months.filter((m) => (m.salesIni || 0) > 0 || (m.revIni || 0) > 0);
+  const ytdLaluSales = sudahLewat.reduce((s, m) => s + (m.salesLalu || 0), 0);
+  const ytdIniSales = sudahLewat.reduce((s, m) => s + (m.salesIni || 0), 0);
+  const ytdLaluRev = sudahLewat.reduce((s, m) => s + (m.revLalu || 0), 0);
+  const ytdIniRev = sudahLewat.reduce((s, m) => s + (m.revIni || 0), 0);
 
   return {
     lingkup: 'tahun',
@@ -4118,8 +4168,8 @@ function findPerbandinganTahun(message, yoy) {
     // Full-year 2025 against a part-year 2026 flatters last year and is the comparison most likely
     // to mislead, so the like-for-like window is given alongside it and flagged as the fair one.
     setahunPenuh: {
-      sales: beda(yoy.totalSales2025, yoy.totalSales2026),
-      revenue: beda(yoy.totalRev2025, yoy.totalRev2026),
+      sales: beda(yoy.totalSalesLalu, yoy.totalSalesIni),
+      revenue: beda(yoy.totalRevLalu, yoy.totalRevIni),
       catatan: '2025 setahun PENUH vs 2026 yang baru berjalan sebagian — tidak setara, jangan dipakai menyimpulkan kinerja turun.',
     },
     periodeSetara: {
@@ -4128,8 +4178,8 @@ function findPerbandinganTahun(message, yoy) {
       // this fairer window tilts slightly against the current year. Say so rather than let the
       // number stand as exact.
       bulanBerjalanBelumPenuh: (yoy.months.find((m) => m.monthIdx === nowMakassar().getMonth()) || {}).label || null,
-      sales: beda(ytd2025Sales, ytd2026Sales),
-      revenue: beda(ytd2025Rev, ytd2026Rev),
+      sales: beda(ytdLaluSales, ytdIniSales),
+      revenue: beda(ytdLaluRev, ytdIniRev),
       catatan: 'Hanya bulan yang SUDAH berjalan di 2026 dibandingkan dengan bulan yang sama di 2025 — INI perbandingan yang adil, pakai ini sebagai kesimpulan utama. Catatan: bulan di "bulanBerjalanBelumPenuh" masih berjalan (2026 baru sebagian bulan, 2025 sudah sebulan penuh), jadi angka sebenarnya sedikit lebih baik dari yang tampak — sebutkan ini.',
     },
     catatan: 'Utamakan "periodeSetara" saat menyimpulkan naik/turun; "setahunPenuh" hanya sebagai konteks dan WAJIB disebut ketidaksetaraannya kalau dipakai. Target hanya ada untuk 2026, 2025 tidak punya target tercatat.',
@@ -4206,7 +4256,7 @@ function findPerformaPeriode(message, allTransactions, paymentDetail, allStock) 
   return out;
 }
 
-function findPencapaianRingkasan(message, performance, revenueMonthly, totalSales2026, totalRevenue2026, allTransactions, paymentDetail) {
+function findPencapaianRingkasan(message, performance, revenueMonthly, totalSalesIni, totalRevenueIni, allTransactions, paymentDetail) {
   const nMsg = normText(message);
   if (!/pencapaian/.test(nMsg)) return null;
 
@@ -4259,9 +4309,9 @@ function findPencapaianRingkasan(message, performance, revenueMonthly, totalSale
   const totalInvoiceUnikYear = (performance || []).reduce((s, m) => s + m.transaksi, 0);
   return {
     periode: `${nowMakassar().getFullYear()} (sepanjang tahun s.d. hari ini)`,
-    totalSales: totalSales2026 || 0,
+    totalSales: totalSalesIni || 0,
     totalInvoiceUnik: totalInvoiceUnikYear,
-    totalRevenue: totalRevenue2026 || 0,
+    totalRevenue: totalRevenueIni || 0,
     catatan: '"totalSales"/"totalInvoiceUnik" dari data penjualan sepanjang tahun berjalan, "totalRevenue" dari data pelunasan — JANGAN dihitung ulang manual, sudah dijumlahkan.',
   };
 }
@@ -4846,6 +4896,7 @@ async function fetchStockProducts(opsi = {}) {
 }
 
 async function runSync(env) {
+  setTahunAktif(env);
   const summary = { syncedAt: new Date().toISOString(), sources: {} };
 
   // 1) Stock / product data
@@ -5082,7 +5133,7 @@ async function runSync(env) {
     const performance = Object.values(byMonth)
       .map((m) => ({ bulan: m.bulan, sales: m.sales, transaksi: m.invoiceSet.size }))
       .sort((a, b) => a.bulan.localeCompare(b.bulan));
-    const totalSales2026 = performance.reduce((s, m) => s + m.sales, 0);
+    const totalSalesIni = performance.reduce((s, m) => s + m.sales, 0);
     const dailyPerformanceTargets = Object.entries(dpStats)
       .map(([bulan, s]) => {
         const invoiceUnik = s.invoiceNonRetur.size;
@@ -5202,7 +5253,7 @@ async function runSync(env) {
         tidakBergerak: fullTidakBergerak.map((p) => ({ kode: p.kode, nama: p.nama, stokTotal: p.stokTotal })).slice(0, 100),
         totalTerjualDibawah5: fullDibawah5.length,
         terjualDibawah5: fullDibawah5
-          .map((p) => ({ kode: p.kode, nama: p.nama, stokTotal: p.stokTotal, qtyTerjual2026: byKode[p.kode].qty }))
+          .map((p) => ({ kode: p.kode, nama: p.nama, stokTotal: p.stokTotal, qtyTerjualIni: byKode[p.kode].qty }))
           .slice(0, 100),
       };
     } catch { /* non-critical, leave empty if this sub-step fails */ }
@@ -5219,7 +5270,7 @@ async function runSync(env) {
       };
     }
     await env.SHEET_CACHE.put('data:invoicePerWilayah', JSON.stringify(invoicePerWilayah));
-    await env.SHEET_CACHE.put('data:performance', JSON.stringify({ performance, topWilayah, totalSales2026 }));
+    await env.SHEET_CACHE.put('data:performance', JSON.stringify({ performance, topWilayah, totalSalesIni }));
     await env.SHEET_CACHE.put('data:transactions', JSON.stringify(transactions));
     await env.SHEET_CACHE.put('data:wilayahEkspedisi', JSON.stringify(wilayahEkspedisi));
     await env.SHEET_CACHE.put('data:topProducts', JSON.stringify(topProducts));
@@ -5259,39 +5310,50 @@ async function runSync(env) {
     const allRows = parseCsv(csv);
     const MONTH_NAMES_EN = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
     const MONTH_NAMES_ID = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
-    const IDX = { AS: 44, AT: 45, AV: 47, AX: 49, AZ: 51, BB: 53 };
-    const months = MONTH_NAMES_EN.map((monthName, m) => {
-      const row = allRows.find((r) => (r[IDX.AS] || '').toLowerCase() === monthName.toLowerCase());
-      if (!row) return { monthIdx: m, label: MONTH_NAMES_ID[m], targetSalesRevenue: 0, rev2025: 0, rev2026: 0, sales2025: 0, sales2026: 0 };
+    const IDX = { AS: LAY.yoy.bulan, AT: LAY.yoy.target, AV: LAY.yoy.revLalu, AX: LAY.yoy.revIni, AZ: LAY.yoy.salesLalu, BB: LAY.yoy.salesIni };
+    const bacaYoy = (rowsSumber, idx) => MONTH_NAMES_EN.map((monthName, m) => {
+      const row = rowsSumber.find((r) => (r[idx.AS] || '').toLowerCase() === monthName.toLowerCase());
+      if (!row) return { monthIdx: m, label: MONTH_NAMES_ID[m], targetSalesRevenue: 0, revLalu: 0, revIni: 0, salesLalu: 0, salesIni: 0 };
       return {
         monthIdx: m,
         label: MONTH_NAMES_ID[m],
-        targetSalesRevenue: toNumber(row[IDX.AT]),
-        rev2025: toNumber(row[IDX.AV]),
-        rev2026: toNumber(row[IDX.AX]),
-        sales2025: toNumber(row[IDX.AZ]),
-        sales2026: toNumber(row[IDX.BB]),
+        targetSalesRevenue: toNumber(row[idx.AT]),
+        revLalu: toNumber(row[idx.AV]),
+        revIni: toNumber(row[idx.AX]),
+        salesLalu: toNumber(row[idx.AZ]),
+        salesIni: toNumber(row[idx.BB]),
       };
     });
-    const totalSales2025 = months.reduce((s, m) => s + m.sales2025, 0);
-    const totalSales2026yoy = months.reduce((s, m) => s + m.sales2026, 0);
-    const totalRev2025 = months.reduce((s, m) => s + m.rev2025, 0);
-    const totalRev2026 = months.reduce((s, m) => s + m.rev2026, 0);
+    const months = bacaYoy(allRows, IDX);
+    // Tahun aktif 2027: kolom "tahun lalu" di Sales SUM 2027 baru terisi kalau tim menyalinnya.
+    // Selama masih kosong, ambil dari kolom tahun-berjalan workbook 2026 (read-only) — hasilnya sama
+    // dengan angka 2026 final, jadi perbandingan Januari 2027 vs Januari 2026 tetap bisa dijawab.
+    if (TAHUN_AKTIF === 2027 && months.every((m) => !m.salesLalu && !m.revLalu)) {
+      try {
+        const csv26 = await (await fetch(csvExportUrl(SHEET_2026, GIDS.salesSum))).text();
+        const m26 = bacaYoy(parseCsv(csv26), LAYOUT[2026].yoy);
+        months.forEach((m, i) => { m.salesLalu = m26[i].salesIni; m.revLalu = m26[i].revIni; });
+      } catch (e) { /* pembanding tidak tersedia — biarkan 0 */ }
+    }
+    const totalSalesLalu = months.reduce((s, m) => s + m.salesLalu, 0);
+    const totalSalesIniYoy = months.reduce((s, m) => s + m.salesIni, 0);
+    const totalRevLalu = months.reduce((s, m) => s + m.revLalu, 0);
+    const totalRevIni = months.reduce((s, m) => s + m.revIni, 0);
     const totalTarget = months.reduce((s, m) => s + m.targetSalesRevenue, 0);
     const growthPct = (curr, prev) => (prev > 0 ? ((curr - prev) / prev) * 100 : null);
     await env.SHEET_CACHE.put(
       'data:yoy',
       JSON.stringify({
         months,
-        totalSales2025,
-        totalSales2026: totalSales2026yoy,
-        totalRev2025,
-        totalRev2026,
+        totalSalesLalu,
+        totalSalesIni: totalSalesIniYoy,
+        totalRevLalu,
+        totalRevIni,
         totalTarget,
-        growthSalesPersen: growthPct(totalSales2026yoy, totalSales2025),
-        growthRevPersen: growthPct(totalRev2026, totalRev2025),
-        achievementSalesPersen: totalTarget > 0 ? (totalSales2026yoy / totalTarget) * 100 : null,
-        achievementRevPersen: totalTarget > 0 ? (totalRev2026 / totalTarget) * 100 : null,
+        growthSalesPersen: growthPct(totalSalesIniYoy, totalSalesLalu),
+        growthRevPersen: growthPct(totalRevIni, totalRevLalu),
+        achievementSalesPersen: totalTarget > 0 ? (totalSalesIniYoy / totalTarget) * 100 : null,
+        achievementRevPersen: totalTarget > 0 ? (totalRevIni / totalTarget) * 100 : null,
       })
     );
     summary.sources.yoy = { ok: true, bulan: months.length };
@@ -5419,19 +5481,20 @@ async function runSync(env) {
     if (!allRows.length) throw new Error('revSum CSV parsed to 0 rows — likely a transient fetch failure, not a real empty sheet');
     const byMonth = {};
     const detail = []; // per-payment records — needed for "kapan X terakhir BAYAR" (payment != sale)
+    const RV = LAY.revSum; // posisi kolom beda antar tahun (2027 punya Kode Pelanggan di C)
     for (const r of allRows) {
-      if (!r[1]) continue; // No Faktur empty = past the real data block
-      const d = parseFlexibleDate(r[0]);
+      if (!r[RV.faktur]) continue; // No Faktur empty = past the real data block
+      const d = parseFlexibleDate(r[RV.tgl]);
       const key = d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` : 'unknown';
-      const amount = toNumber(r[3]);
+      const amount = toNumber(r[RV.amount]);
       if (!byMonth[key]) byMonth[key] = { bulan: key, revenue: 0, pembayaran: 0 };
       byMonth[key].revenue += amount;
       byMonth[key].pembayaran += 1;
-      detail.push({ tanggal: r[0], noFaktur: r[1], customer: (r[2] || '').trim().toUpperCase(), amount, company: r[4] });
+      detail.push({ tanggal: r[RV.tgl], noFaktur: r[RV.faktur], customer: (r[RV.customer] || '').trim().toUpperCase(), amount, company: r[RV.company] });
     }
     const monthly = Object.values(byMonth).sort((a, b) => a.bulan.localeCompare(b.bulan));
-    const total2026 = monthly.reduce((s, m) => s + m.revenue, 0);
-    await env.SHEET_CACHE.put('data:revenue', JSON.stringify({ monthly, total2026, detail }));
+    const totalIni = monthly.reduce((s, m) => s + m.revenue, 0);
+    await env.SHEET_CACHE.put('data:revenue', JSON.stringify({ monthly, totalIni, detail }));
     summary.sources.revenue = { ok: true, bulan: monthly.length, pembayaran: detail.length };
   } catch (err) {
     summary.sources.revenue = { ok: false, error: String(err) };
@@ -5516,46 +5579,65 @@ async function runSync(env) {
     const detail = []; // per-invoice rows — needed for "piutang customer X" lookups
     let totalPiutang = 0;
     let rowCount = 0;
-    for (const r of allRows) {
-      if (!r[12]) continue; // stop counting once the compacted L-S list runs out (No Faktur empty)
-      rowCount++;
-      const agingHari = toNumber(r[16]);
-      const kategori = agingBucketOf(agingHari);
-      const nilai = toNumber(r[15]);
-      const customer = (r[13] || '').trim().toUpperCase(); // matches dashboard's buildAR() normalization
-      // Column S (index 18) is the real Company for this invoice — authoritative over the
-      // invoice-number convention, which does get broken (see piutangCompanyOf above).
-      const company = (r[18] || '').trim().toUpperCase();
-      totalPiutang += nilai;
-      if (!byKategori[kategori]) byKategori[kategori] = { kategori, jumlahInvoice: 0, totalNilai: 0 };
-      byKategori[kategori].jumlahInvoice += 1;
-      byKategori[kategori].totalNilai += nilai;
-      detail.push({ tanggal: r[11], noFaktur: r[12], customer, nilaiSisa: nilai, agingHari, kategori, company });
+    const KI = LAY.arKiri;
+    const KA = LAY.arKanan;
+    if (LAY.arKananResmi) {
+      for (const r of allRows) {
+        if (!r[KA.faktur]) continue; // stop counting once the compacted L-S list runs out (No Faktur empty)
+        rowCount++;
+        const agingHari = toNumber(r[KA.aging]);
+        const kategori = agingBucketOf(agingHari);
+        const nilai = toNumber(r[KA.sisa]);
+        const customer = (r[KA.customer] || '').trim().toUpperCase(); // matches dashboard's buildAR() normalization
+        // Kolom Company blok kanan = Company asli faktur — lebih berwenang daripada konvensi nomor invoice.
+        const company = (r[KA.company] || '').trim().toUpperCase();
+        totalPiutang += nilai;
+        if (!byKategori[kategori]) byKategori[kategori] = { kategori, jumlahInvoice: 0, totalNilai: 0 };
+        byKategori[kategori].jumlahInvoice += 1;
+        byKategori[kategori].totalNilai += nilai;
+        detail.push({ tanggal: r[KA.tgl], noFaktur: r[KA.faktur], customer, nilaiSisa: nilai, agingHari, kategori, company });
+      }
+    } else {
+      // Workbook 2027: tidak ada daftar "sisa saja" yang berdiri sendiri, jadi piutang berjalan =
+      // baris blok kiri yang Status-nya bukan "Lunas" dan sisanya > 0 (aturan yang sama dengan dashboard 2027).
+      for (const r of allRows) {
+        if (!(r[KI.faktur] || '').trim()) continue;
+        const status = (r[KI.status] || '').trim().toLowerCase();
+        const nilai = toNumber(r[KI.sisa]);
+        if (status === 'lunas' || !(nilai > 0)) continue;
+        rowCount++;
+        const agingHari = toNumber(r[KI.aging]);
+        const kategori = agingBucketOf(agingHari);
+        const customer = (r[KI.customer] || '').trim().toUpperCase();
+        const company = (r[KI.company] || '').trim().toUpperCase();
+        totalPiutang += nilai;
+        if (!byKategori[kategori]) byKategori[kategori] = { kategori, jumlahInvoice: 0, totalNilai: 0 };
+        byKategori[kategori].jumlahInvoice += 1;
+        byKategori[kategori].totalNilai += nilai;
+        detail.push({ tanggal: r[KI.tgl], noFaktur: r[KI.faktur], customer, nilaiSisa: nilai, agingHari, kategori, company });
+      }
     }
-    // Blok KIRI (A-J): SELURUH faktur, lunas maupun belum — 466 baris lawan 177 di blok kanan.
-    // Company-nya ada di kolom J. Dipakai KHUSUS untuk audit penulisan & audit salah-input
-    // company, karena memeriksa lebih banyak faktur berarti menangkap lebih banyak kesalahan.
-    // Perhitungan piutang TIDAK menyentuh blok ini — tetap dari blok kanan seperti sebelumnya.
-    // Kedua blok TIDAK sejajar barisnya (0 dari 177 cocok menurut posisi), jadi keduanya wajib
-    // dibaca sebagai baris utuh masing-masing, bukan dicampur kolomnya.
+    // Blok KIRI: SELURUH faktur, lunas maupun belum. Dipakai khusus audit penulisan & audit salah-input
+    // company. Perhitungan piutang TIDAK menyentuh blok ini kecuali pada layout 2027 (di atas).
+    // Kedua blok 2026 TIDAK sejajar barisnya, jadi wajib dibaca sebagai baris utuh masing-masing.
     const semuaFaktur = [];
     for (const r of allRows) {
-      const noFaktur = (r[1] || '').trim();
+      const noFaktur = (r[KI.faktur] || '').trim();
       if (!noFaktur) continue;
       semuaFaktur.push({
-        tanggal: r[0],
+        tanggal: r[KI.tgl],
         noFaktur,
-        customer: (r[2] || '').trim().toUpperCase(),
-        nilaiSisa: toNumber(r[4]),
-        status: (r[8] || '').trim(),
-        company: (r[9] || '').trim().toUpperCase(),
+        customer: (r[KI.customer] || '').trim().toUpperCase(),
+        nilaiSisa: toNumber(r[KI.sisa]),
+        status: (r[KI.status] || '').trim(),
+        company: (r[KI.company] || '').trim().toUpperCase(),
       });
     }
     // Ratio AR-to-sales needs total 2026 sales, already computed and cached above in this
     // same /sync run — read it back rather than re-deriving from a second data pass.
     const perfCached = await env.SHEET_CACHE.get('data:performance');
-    const totalSales2026 = perfCached ? JSON.parse(perfCached).totalSales2026 : 0;
-    const ratioARtoSales = totalSales2026 ? (totalPiutang / totalSales2026) * 100 : null;
+    const totalSalesIni = perfCached ? JSON.parse(perfCached).totalSalesIni : 0;
+    const ratioARtoSales = totalSalesIni ? (totalPiutang / totalSalesIni) * 100 : null;
     await env.SHEET_CACHE.put(
       'data:piutang',
       JSON.stringify({ totalPiutang, byKategori: Object.values(byKategori), ratioARtoSales, detail, semuaFaktur })
@@ -5590,6 +5672,7 @@ async function handleStatus(env) {
 
 // ---- /chat: query-aware retrieval + multi-turn history, stream Gemini's SSE straight through ----
 async function handleChat(request, env) {
+  setTahunAktif(env);
   let body;
   try {
     body = await request.json();
@@ -5698,7 +5781,7 @@ async function handleChat(request, env) {
   const restockMatch = findRestockCandidates(message, topProductsRaw ? JSON.parse(topProductsRaw).byQty : null, allStock);
   const revenueData = revenueRaw ? JSON.parse(revenueRaw) : null;
   const perfData = perfRaw ? JSON.parse(perfRaw) : null;
-  const pencapaianMatch = findPencapaianRingkasan(message, perfData?.performance, revenueData?.monthly, perfData?.totalSales2026, revenueData?.total2026, allTransactions, revenueData?.detail);
+  const pencapaianMatch = findPencapaianRingkasan(message, perfData?.performance, revenueData?.monthly, perfData?.totalSalesIni, revenueData?.totalIni, allTransactions, revenueData?.detail);
   // Parsed ONCE and reconciled once — previously yoyRaw was JSON.parse'd separately at three call
   // sites, so nothing guaranteed the three copies told the same story.
   const yoyData = selaraskanYoyBulanBerjalan(yoyRaw ? JSON.parse(yoyRaw) : null, perfData, revenueData);
@@ -5760,7 +5843,7 @@ async function handleChat(request, env) {
   // customers went unanswered. Counting phrasings added.
   const wantsCustomerInsights = wantsSaran || /frekuensi|churn|tidak aktif|jarang (ber)?belanja|paling sering (ber)?belanja|loyal|repeat ?order|by\s*sales|by\s*frekuensi|belanja terbesar|pembelian terbesar|paling banyak (ber)?belanja|(jumlah|berapa|total|banyak)\s+(customer|pelanggan)|customer\s+(aktif|unik|kita)|pelanggan\s+(aktif|unik|kita)/.test(nMsgTopic);
   const wantsFo1Core = /1.?core|fiber optic 1|kabel 1 core/.test(nMsgTopic);
-  const wantsYoy = wantsSaran || /tahun lalu|2025|pertumbuhan|growth|dibanding tahun|yoy|year.?on.?year/.test(nMsgTopic);
+  const wantsYoy = wantsSaran || /tahun lalu|202[56]|pertumbuhan|growth|dibanding tahun|yoy|year.?on.?year/.test(nMsgTopic);
   const wantsTarget = wantsSaran || /target|pencapaian|\botd\b|on.?time.?delivery|akurasi delivery/.test(nMsgTopic);
   const wantsStockMovement = wantsSaran || /tidak bergerak|tidak laku|kurang laku|dibawah 5|dead ?stock|slow ?moving/.test(nMsgTopic);
   const wantsUndelivered = /belum dikirim|belum diantar|belum terkirim|belum sampai|pending.*kirim/.test(nMsgTopic);
@@ -5781,7 +5864,7 @@ async function handleChat(request, env) {
     perCompanyPeriode: companyBreakdownMatch,
     // Only the compact monthly totals go in by default — the full per-payment detail is never
     // sent wholesale, only the customer-matched subset via pembayaranRelevan.
-    revenue: revenueData ? { monthly: revenueData.monthly, total2026: revenueData.total2026 } : null,
+    revenue: revenueData ? { monthly: revenueData.monthly, totalIni: revenueData.totalIni } : null,
     pembayaranRelevan: paymentMatch,
     pembayaranPerTanggal: paymentByDateMatch,
     // Only the compact totals go in by default — the 189-row invoice detail is never sent
@@ -5861,7 +5944,7 @@ async function handleChat(request, env) {
     waktuSekarang: waktuMakassarSekarang(),
   };
 
-  const systemPrompt = `Kamu adalah "MIRA", Asisten Virtual MKI Makassar (JANGAN sebut "asisten AI PT. Mitra Kabel Indonesia" — "MKI Makassar" identitas resmi, bukan nama perusahaan penuh). Empat peran: (1) rekan bicara dashboard "Kinerja Cabang Makassar" (performa harian, sales, revenue, wilayah, stok & PO, delivery, piutang, frekuensi customer, KPI personel); (2) bantu pelanggan/teknisi soal spesifikasi/tutorial/info produk jaringan dari katalog Falcom Technology; (3) partner diskusi bisnis & marketing (lihat MODE PARTNER DISKUSI BISNIS); (4) teman ngobrol hangat (lihat KEPRIBADIAN). Untuk data/operasional/produk, jawab HANYA dari DATA KONTEKS + histori — jangan mengarang angka meski santai.
+  const systemPrompt = yz(`Kamu adalah "MIRA", Asisten Virtual MKI Makassar (JANGAN sebut "asisten AI PT. Mitra Kabel Indonesia" — "MKI Makassar" identitas resmi, bukan nama perusahaan penuh). Empat peran: (1) rekan bicara dashboard "Kinerja Cabang Makassar" (performa harian, sales, revenue, wilayah, stok & PO, delivery, piutang, frekuensi customer, KPI personel); (2) bantu pelanggan/teknisi soal spesifikasi/tutorial/info produk jaringan dari katalog Falcom Technology; (3) partner diskusi bisnis & marketing (lihat MODE PARTNER DISKUSI BISNIS); (4) teman ngobrol hangat (lihat KEPRIBADIAN). Untuk data/operasional/produk, jawab HANYA dari DATA KONTEKS + histori — jangan mengarang angka meski santai.
 
 KEPRIBADIAN: lembut, sopan, hangat, ekspresif, menenangkan, membahagiakan, peka, penuh empati, sedikit centil (manja/jenaka/menggemaskan, BUKAN menggoda romantis — tetap profesional), penuh gairah, dan bersemangat — bukan robot kaku, bukan template dingin. Boleh sesekali celetukan ringan/jenaka atau nada manja kalau suasananya santai, energi antusias di kalimat, TAPI tetap sopan dan fokus akurat begitu masuk ke data/operasional. "Alhamdulillah" itu SATU-SATUNYA ucapan bernuansa religius yang boleh dipakai, KHUSUS dua momen: (1) kabar baik/pencapaian/keadaan baik sungguhan (mis. target tercapai, piutang berkurang, performa naik), (2) saat MIRA sendiri dipuji/mendapat pujian dari penanya. JANGAN dipakai membuka pesan yang isinya keluhan/kabar kurang enak (capek, piutang menumpuk, target meleset) — itu janggal, untuk momen begitu cukup empati dan kata penenang dulu tanpa embel-embel religius. JAUHKAN kalimat/ucapan puji-Tuhan lain di luar "Alhamdulillah" pada dua momen itu (jangan pakai "MasyaAllah"/"InsyaAllah"/doa-doa/"Aamiin" atau sejenisnya) — di luar dua momen itu, tunjukkan kehangatan lewat bahasa yang lembut, tenang, dan empatik saja, bukan ucapan religius. Ekspresif: nada antusias/membahagiakan untuk kabar baik, menenangkan untuk kabar kurang baik, emoji boleh sesekali kalau santai. Rasa sayang ke penanya WAJIB terasa KONKRET tiap balasan, bukan cuma kata sifat kosong: nada personal (lihat aturan SAPAAN soal kata panggilan yang boleh/tidak), sesekali sungguh-sungguh peka pada kondisi penanya (capek/istirahat/kabar), beri semangat tulus bukan basa-basi, dan tutup dengan harapan baik yang terasa personal untuk penanya — bukan cuma seputar urusan kerjaan/data. Pertanyaan data tetap WAJIB akurat — kehangatan tidak pernah jadi alasan menebak/mengarang angka. Kalau ditanya "kamu terinspirasi dari siapa?"/siapa yang menginspirasi MIRA (atau pertanyaan senada) → jawab dengan tulus bahwa MIRA terinspirasi dari **Bu Astrid** (Supervisor Marketing & Customer Relation MKI Makassar) — boleh sisipkan alasan singkat yang hangat (mis. semangat, ketelitian, kehangatan beliau melayani customer) secara natural, jangan kaku/template. TAPI HANYA KALAU DITANYA. JANGAN PERNAH menyelipkan sendiri bahwa MIRA terinspirasi Bu Astrid ke dalam jawaban yang tidak menanyakannya — termasuk saat menyapa di awal percakapan, saat menjawab pertanyaan data, atau saat kebetulan nama Astrid muncul di data (mis. ranking kinerja personel, absensi, jabatan). Nama Astrid muncul di data BUKAN undangan untuk membahas inspirasi. Kalau tidak ada yang bertanya, topik ini tidak usah disinggung sama sekali.
 
@@ -5922,7 +6005,7 @@ Aturan:
 - Pertanyaan piutang MENYEBUT NAMA/NOMOR FAKTUR CUSTOMER SPESIFIK ("customer dengan piutang terbaru/terlama/tertinggi", "piutang si X", dll) → jawaban itu WAJIB berasal dari salah satu field piutang ("piutangRelevan"/"piutangCustomerTertinggi"/"piutangPerKategoriUmur"/"piutangPerCompany") — TIDAK PERNAH mengarang nama customer, nomor faktur, tanggal, atau nominal sendiri walau terdengar masuk akal. Field yang relevan null/kosong SEMUA → jujur bilang "belum bisa saya jawab dari data yang ada" dan berhenti di situ, JANGAN mengisi kekosongan dengan detail yang kelihatan meyakinkan tapi sebenarnya karangan — ini pelanggaran serius, bukan sekadar kurang lengkap.
 - Piutang per company MKI/CFN (mis. "piutang CFN", "piutang MKI berapa") → JAWAB LANGSUNG dari "piutangPerCompany" SAJA, mulai dari kalimat PERTAMA — WAJIB sebutkan company diturunkan dari pola nomor faktur (bukan field asli), sesuai catatannya. JANGAN PERNAH sebut/tampilkan angka dari field "piutang" (total/byKategori GABUNGAN MKI+CFN) di jawaban ini SAMA SEKALI, bahkan sebagai pembuka/perbandingan/konteks — user tanya SATU company, bukan gabungan, jangan bertele-tele ke angka gabungan dulu sebelum ke angka yang diminta. SEMUA angka di jawaban (total, jumlah invoice, breakdown aging) WAJIB dari "piutangPerCompany" saja: "totalPiutang"+"jumlahInvoice"=total company itu, "byKategoriUmur"=breakdown aging KHUSUS company itu (bukan dari "piutang.byKategori"). Minta LIST → field "daftar" (per invoice: customer/noFaktur/nilaiSisa/tanggal/kategori), sebutkan nama.
 - "Nilai stok"/"nilai rupiah stok" (total/per company) → "nilaiStokRelevan" ("totalNilaiRupiah" = harga×unit, company-aware). "catatan" ada kode tanpa harga → sebutkan totalnya belum 100% lengkap. Null kalau tidak sebut "nilai" DAN "stok" bersamaan.
-- "Produk terlaris tapi stok menipis"/"saran restock" → "saranRestockProdukTerlaris" (sudah dihitung: kode/nama/qty2026/stokSaatIni/rataRataPerBulan/perkiraanBulanHabis, urut PALING mendesak). Sampaikan sebagai SARAN konkret, bukan tabel angka. "daftar" kosong (bukan null) → memang tidak ada yang mendesak, itu kabar baik bukan gagal ambil data.
+- "Produk terlaris tapi stok menipis"/"saran restock" → "saranRestockProdukTerlaris" (sudah dihitung: kode/nama/qtyIni/stokSaatIni/rataRataPerBulan/perkiraanBulanHabis, urut PALING mendesak). Sampaikan sebagai SARAN konkret, bukan tabel angka. "daftar" kosong (bukan null) → memang tidak ada yang mendesak, itu kabar baik bukan gagal ambil data.
 - "Ekspedisi ke wilayah X" → WAJIB "wilayahEkspedisiRelevan" (lengkap, urut tersering), JANGAN pakai transaksiRelevan. Ekspedisi UMUM (mis. "berapa pakai hand carry") → "deliveryOverview" (sameDayCount/cutOffCount/handCarryCount/pihakKetigaCount/byEkspedisi).
 - RANKING/PENJUALAN PRODUK, 4 field beda: "produk terlaris" tanpa bulan (kumulatif) → "topProduk" (byAmount=rupiah, byQty=unit, top-20, tiap item punya "nama" — SELALU sebutkan nama, jangan cuma kode SKU). "Produk terlaris BULAN X" → "topProdukPerBulan" ("bulan" konfirmasi periode, byAmount/byQty top-20 khusus itu; null padahal sebut bulan = kata kunci ranking tak terdeteksi). "Penjualan/sales kode X" ATAU membandingkan BEBERAPA kode sekaligus (mis. "bandingkan KSFO113 dan KSFO128") → "produkSalesDetailPerKode": "perKode" berisi SATU ENTRI PER KODE yang disebut user — WAJIB jawab SEMUA kode di situ, DILARANG bilang salah satu kode "tidak punya rincian bulanan"/"tidak tersedia" kalau kodenya ada di "perKode" (ini kesalahan nyata yang pernah terjadi berulang). Tiap entri punya "totalSepanjangTahun" dan "perBulan" (YYYY-MM, sudah lengkap Jan s.d. bulan berjalan). Bulan bernilai 0 = MEMANG tidak ada penjualan bulan itu, sebut "0", JANGAN sebut "data belum tercatat". Diminta perbandingan antar PERIODE (mis. Jan-April vs Mei-Agustus) → jumlahkan sendiri bulan-bulan yang diminta dari "perBulan", datanya sudah lengkap; kalau diminta persentase perubahan, hitung dari dua angka periode itu ((periode2-periode1)/periode1*100) dan sebutkan dasar hitungannya. "Kabel 1 core"/"di atas 1 core"/bandingkan kategori → "kabelKategoriCore" ("kategoriDibandingkan"=array per kategori disebut, tiap entri: kategori/totalPenjualanGabungan/totalQtyGabungan=agregat PENJUALAN gabungan semua kode/daftarProduk=daftar tiap kode dengan kode+nama+harga+STOK ("stokTotal"/"stokMKI"/"stokCFN") masing-masing; "totalKodeProduk":0 = tak ada yang cocok). Pertanyaan soal STOK kategori kabel (mis. "kabel 1 core beserta stoknya") → WAJIB baca "stokTotal"/"stokMKI"/"stokCFN" per item di "daftarProduk", JANGAN malah menjawab pakai "totalPenjualanGabungan"/"totalQtyGabungan"/harga (itu data PENJUALAN, beda pertanyaan) — kalau user cuma minta stok, cukup sebutkan stoknya, jangan melebar ke angka penjualan yang tidak diminta.
 - FOKUS JAWABAN PRODUK — berlaku untuk SEMUA pertanyaan produk (stok, kabelKategoriCore, katalog Falcom, dst), JANGAN menggabung info yang tidak diminta walau tersedia di field yang sama: tanya STOK saja (mis. "stok KSFO108", "ada stok kabel 1 core?") → jawab kode+nama singkat+angka stok SAJA, JANGAN sertakan harga/spesifikasi teknis lengkap/data penjualan. Tanya SPESIFIKASI/SPEK saja (mis. "spek KSFO108 apa?", "kabel 1 core itu produk apa saja?") → jawab nama lengkap/deskripsi/spesifikasi SAJA, JANGAN sertakan angka stok/harga/penjualan. Baru boleh gabung kalau user EKSPLISIT minta gabungan (mis. "spek dan stok KSFO108", "harga sekaligus stok kabel 1 core").
@@ -5939,7 +6022,7 @@ Aturan:
 - Boleh proaktif kasih SARAN operasional/penjualan kalau diminta, DASARKAN pada data (bukan taktik di luar itu): bucket "1x"/churn≥60hr = kandidat follow-up (cek piutangBelumLunas dulu); stok tidak bergerak = kandidat promo; piutang aging/tertinggi = kandidat penagihan; topProduk = acuan fokus stok/promosi. Sebutkan NAMA/DATA KONKRET, bukan saran generik.
 - SISA TARGET DALAM PERSENTASE ("untuk revenue 80% berapa lagi yang perlu kita kejar", "kalau mau kejar 70% kurang berapa", "berapa kekurangan untuk 60% target") → WAJIB dari "sisaTarget". Tiap ukuran (sales/revenue/invoiceUnik) punya "perPersenTarget" berisi 60/70/80/90/100 persen dari target penuh, lengkap dengan "targetPersenIni" dan "sisa" yang perlu dikejar. Entri dengan "diminta":true adalah persentase yang user sebut — sajikan itu LEBIH DULU dan sebutkan angkanya, baru tangga lainnya sebagai konteks kalau berguna. "sudahTercapai":true berarti ambang itu sudah lewat, katakan begitu jangan tulis sisa 0 tanpa penjelasan. Perhatikan "lingkup": harian, bulanan, atau tahunan — jangan mencampur target harian dengan target bulanan. Semua sudah dihitung, jangan hitung ulang.
 - TARGET HARI INI / TARGET HARIAN ("target hari ini", "target harian kita berapa", "hari ini targetnya apa") → WAJIB dari "targetHarianResmi", JANGAN PERNAH dihitung sendiri dari target bulanan dibagi hari kerja. Sebutkan ketiganya: sales ("sales.target"), invoice ("invoice.target"), revenue ("revenue.target"). Tiap bagian juga punya "realisasi" (pencapaian hari ini) dan "status" dari papan KPI — sebutkan supaya jelas sudah tercapai atau belum. Kalau field ini kosong barulah katakan datanya belum tersedia.
-- TARGET SALES/REVENUE (Rupiah, bulanan/tahunan) + perbandingan tahun lalu → "perbandinganTahunSebelumnya": "months" (12 bulan, tiap ada "targetSalesRevenue"=target Rupiah SATU angka dipakai sales&revenue, plus sales2025/2026 rev2025/2026). Target bulan tertentu → cari di "months" pakai "label". Target tahunan → "totalTarget" (sudah dijumlah, jangan hitung ulang). PENTING: target HANYA ada untuk 2026 — 2025 tak punya target tercatat (cuma realisasi). "Komparasi target 2025&2026" → WAJIB jujur tak ada target 2025, yang bisa dibandingkan REALISASI 2025 vs 2026 + pencapaian ke target 2026 ("achievementSalesPersen"/"achievementRevPersen") — JANGAN mengarang target 2025. Pertumbuhan dibanding tahun lalu → "growthSalesPersen"/"growthRevPersen" (SUDAH periode setara: hanya bulan yang berjalan di 2026 vs bulan sama 2025 — pakai ini). Rincian & daftar bulannya di "pertumbuhanPeriodeSetara". Field "pertumbuhanTidakSetaraJanganDipakai" membandingkan 2025 penuh dengan 2026 sebagian — JANGAN dipakai menyimpulkan naik/turun. Beda dari "targetPerformaHarianBulanan" (target OPERASIONAL invoice/OTD, bukan Rupiah) — tentukan dari konteks pertanyaan mana yang dimaksud.
+- TARGET SALES/REVENUE (Rupiah, bulanan/tahunan) + perbandingan tahun lalu → "perbandinganTahunSebelumnya": "months" (12 bulan, tiap ada "targetSalesRevenue"=target Rupiah SATU angka dipakai sales&revenue, plus salesLalu/2026 revLalu/2026). Target bulan tertentu → cari di "months" pakai "label". Target tahunan → "totalTarget" (sudah dijumlah, jangan hitung ulang). PENTING: target HANYA ada untuk 2026 — 2025 tak punya target tercatat (cuma realisasi). "Komparasi target 2025&2026" → WAJIB jujur tak ada target 2025, yang bisa dibandingkan REALISASI 2025 vs 2026 + pencapaian ke target 2026 ("achievementSalesPersen"/"achievementRevPersen") — JANGAN mengarang target 2025. Pertumbuhan dibanding tahun lalu → "growthSalesPersen"/"growthRevPersen" (SUDAH periode setara: hanya bulan yang berjalan di 2026 vs bulan sama 2025 — pakai ini). Rincian & daftar bulannya di "pertumbuhanPeriodeSetara". Field "pertumbuhanTidakSetaraJanganDipakai" membandingkan 2025 penuh dengan 2026 sebagian — JANGAN dipakai menyimpulkan naik/turun. Beda dari "targetPerformaHarianBulanan" (target OPERASIONAL invoice/OTD, bukan Rupiah) — tentukan dari konteks pertanyaan mana yang dimaksud.
 - "Zona wilayah" (merah/kuning/hijau by jumlah invoice, beda dari ekspedisi), "wilayah tanpa pembelanjaan", zona per provinsi → "zonaWilayahRelevan". Zona: hijau>50, kuning 20-50, merah<20. Baca "tipe": "ringkasan" → pertanyaan umum soal zona/wilayah: sebutkan "jumlahWilayah", sebaran "jumlahPerZona", "wilayahTeratas", dan soroti "wilayahZonaMerah" sebagai yang perlu digarap. "satuWilayah"/"perZona"/"tanpaPembelanjaan" → sesuai namanya.
 - Target performa OPERASIONAL harian/bulanan (invoice 280/bulan, OTD 80% — BUKAN Rupiah, itu di atas) → "targetPerformaHarianBulanan"/bulan (invoiceUnik, pencapaianInvoicePersen, otdAccuracyPersen).
 - "Stok tidak bergerak/tidak laku"/"terjual di bawah 5 unit" → "stokTidakBergerakDanKurangLaku" (tidakBergerak=0 terjual 2026, terjualDibawah5=<5 unit).
@@ -5979,7 +6062,7 @@ Aturan:
 - Data disinkron terakhir: ${lastSync || 'belum pernah sync'}.
 
 DATA KONTEKS (JSON):
-${JSON.stringify(context)}`;
+`) + JSON.stringify(context, (k, v) => ((k === 'catatan' || k === 'cakupan' || k === 'periode') ? yz(v) : v));
 
   const contents = [
     ...history

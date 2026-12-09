@@ -81,15 +81,15 @@ const NAMA_BULAN = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Jul
 // August for a reason that had nothing to do with the code.
 const YOY = {
   months: [
-    { monthIdx: 0, label: 'Januari', targetSalesRevenue: 1000, sales2025: 100, sales2026: 120, rev2025: 90, rev2026: 100 },
-    { monthIdx: 6, label: 'Juli', targetSalesRevenue: 2000, sales2025: 500, sales2026: 300, rev2025: 400, rev2026: 250 },
-    { monthIdx: 11, label: 'Desember', targetSalesRevenue: 3000, sales2025: 700, sales2026: 0, rev2025: 600, rev2026: 0 },
+    { monthIdx: 0, label: 'Januari', targetSalesRevenue: 1000, salesLalu: 100, salesIni: 120, revLalu: 90, revIni: 100 },
+    { monthIdx: 6, label: 'Juli', targetSalesRevenue: 2000, salesLalu: 500, salesIni: 300, revLalu: 400, revIni: 250 },
+    { monthIdx: 11, label: 'Desember', targetSalesRevenue: 3000, salesLalu: 700, salesIni: 0, revLalu: 600, revIni: 0 },
   ].concat(
     [0, 6, 11].includes(BULAN_INI - 1)
       ? []
-      : [{ monthIdx: BULAN_INI - 1, label: NAMA_BULAN[BULAN_INI - 1], targetSalesRevenue: 5000, sales2025: 800, sales2026: 400, rev2025: 750, rev2026: 350 }]
+      : [{ monthIdx: BULAN_INI - 1, label: NAMA_BULAN[BULAN_INI - 1], targetSalesRevenue: 5000, salesLalu: 800, salesIni: 400, revLalu: 750, revIni: 350 }]
   ),
-  totalSales2025: 1300, totalSales2026: 420, totalRev2025: 1090, totalRev2026: 350, totalTarget: 6000,
+  totalSalesLalu: 1300, totalSalesIni: 420, totalRevLalu: 1090, totalRevIni: 350, totalTarget: 6000,
 };
 
 const ZONA = {
@@ -377,42 +377,42 @@ t('bulan berjalan mengikuti buku transaksi, bukan kolom rekap sheet', () => {
   const perf = { performance: [{ bulan: kunci, sales: 597119800, transaksi: 144 }] };
   const rev = { monthly: [{ bulan: kunci, revenue: 532201150 }] };
   const yoy = {
-    months: [{ monthIdx: BULAN_INI - 1, label: NAMA_BULAN[BULAN_INI - 1], targetSalesRevenue: 1766666667, sales2025: 1, sales2026: 606839800, rev2025: 1, rev2026: 999 }],
-    totalSales2025: 1, totalRev2025: 1, totalTarget: 1766666667, totalSales2026: 606839800, totalRev2026: 999,
+    months: [{ monthIdx: BULAN_INI - 1, label: NAMA_BULAN[BULAN_INI - 1], targetSalesRevenue: 1766666667, salesLalu: 1, salesIni: 606839800, revLalu: 1, revIni: 999 }],
+    totalSalesLalu: 1, totalRevLalu: 1, totalTarget: 1766666667, totalSalesIni: 606839800, totalRevIni: 999,
   };
   const h = M.selaraskanYoyBulanBerjalan(yoy, perf, rev);
   const b = h.months[0];
-  if (b.sales2026 !== 597119800) return `sales bulan berjalan masih ${b.sales2026}`;
-  if (b.rev2026 !== 532201150) return `revenue bulan berjalan masih ${b.rev2026}`;
-  if (h.totalSales2026 !== 597119800) return 'total tahunan tidak ikut dihitung ulang';
+  if (b.salesIni !== 597119800) return `sales bulan berjalan masih ${b.salesIni}`;
+  if (b.revIni !== 532201150) return `revenue bulan berjalan masih ${b.revIni}`;
+  if (h.totalSalesIni !== 597119800) return 'total tahunan tidak ikut dihitung ulang';
   if (!h.catatanPenyelarasan) return 'tidak ada catatan penyelarasan untuk Gemini';
   return null;
 });
 t('bulan yang sudah tutup TIDAK ikut diubah', () => {
   const lain = BULAN_INI === 1 ? 1 : 0; // pastikan bukan bulan berjalan
   const yoy = {
-    months: [{ monthIdx: lain, label: NAMA_BULAN[lain], targetSalesRevenue: 100, sales2025: 1, sales2026: 2157219279, rev2025: 1, rev2026: 500 }],
-    totalSales2025: 1, totalRev2025: 1, totalTarget: 100, totalSales2026: 2157219279, totalRev2026: 500,
+    months: [{ monthIdx: lain, label: NAMA_BULAN[lain], targetSalesRevenue: 100, salesLalu: 1, salesIni: 2157219279, revLalu: 1, revIni: 500 }],
+    totalSalesLalu: 1, totalRevLalu: 1, totalTarget: 100, totalSalesIni: 2157219279, totalRevIni: 500,
   };
   const perf = { performance: [{ bulan: `${TAHUN}-${String(lain + 1).padStart(2, '0')}`, sales: 999, transaksi: 1 }] };
   const h = M.selaraskanYoyBulanBerjalan(yoy, perf, null);
-  return h.months[0].sales2026 === 2157219279 ? null : 'bulan tutup ikut tertimpa';
+  return h.months[0].salesIni === 2157219279 ? null : 'bulan tutup ikut tertimpa';
 });
 t('tanpa buku transaksi pembanding, angka bulanan tidak disentuh', () => {
-  const yoy = { months: [{ monthIdx: BULAN_INI - 1, label: 'X', sales2025: 4, sales2026: 5, rev2025: 4, rev2026: 5 }], totalSales2025: 4, totalRev2025: 4 };
+  const yoy = { months: [{ monthIdx: BULAN_INI - 1, label: 'X', salesLalu: 4, salesIni: 5, revLalu: 4, revIni: 5 }], totalSalesLalu: 4, totalRevLalu: 4 };
   const h = M.selaraskanYoyBulanBerjalan(yoy, null, null);
-  return h.months[0].sales2026 === 5 && h.months[0].rev2026 === 5 ? null : 'angka bulanan ikut berubah padahal tak ada pembanding';
+  return h.months[0].salesIni === 5 && h.months[0].revIni === 5 ? null : 'angka bulanan ikut berubah padahal tak ada pembanding';
 });
 // Reported live: asked what the branch's biggest problem was, MIRA answered with a -33,7%
 // contraction. That number divides a part-year 2026 by a full-year 2025. The same eight months
 // side by side are +1,9%. Growth must always mean like-for-like months.
 t('pertumbuhan tahunan memakai periode setara, bukan tahun penuh vs sebagian', () => {
   const months = [
-    { monthIdx: 0, label: 'Januari', sales2025: 100, sales2026: 110, rev2025: 100, rev2026: 110 },
-    { monthIdx: 1, label: 'Februari', sales2025: 100, sales2026: 0, rev2025: 100, rev2026: 0 },
-    { monthIdx: 2, label: 'Maret', sales2025: 100, sales2026: 0, rev2025: 100, rev2026: 0 },
+    { monthIdx: 0, label: 'Januari', salesLalu: 100, salesIni: 110, revLalu: 100, revIni: 110 },
+    { monthIdx: 1, label: 'Februari', salesLalu: 100, salesIni: 0, revLalu: 100, revIni: 0 },
+    { monthIdx: 2, label: 'Maret', salesLalu: 100, salesIni: 0, revLalu: 100, revIni: 0 },
   ];
-  const yoy = { months, totalSales2025: 300, totalRev2025: 300, totalSales2026: 110, totalRev2026: 110, totalTarget: 0 };
+  const yoy = { months, totalSalesLalu: 300, totalRevLalu: 300, totalSalesIni: 110, totalRevIni: 110, totalTarget: 0 };
   const h = M.selaraskanYoyBulanBerjalan(yoy, null, null);
   if (Math.round(h.growthSalesPersen) !== 10) return `growthSalesPersen ${h.growthSalesPersen} — seharusnya +10% (Januari saja)`;
   if (Math.round(h.growthRevPersen) !== 10) return `growthRevPersen ${h.growthRevPersen} — seharusnya +10%`;
@@ -690,8 +690,8 @@ t('audit invoice tidak ikut menyala saat yang ditanya kode produk', () => (
 
 grup('Sisa target dalam persentase');
 const YOY_PERSEN = {
-  months: [{ monthIdx: BULAN_INI - 1, label: NAMA_BULAN[BULAN_INI - 1], targetSalesRevenue: 1000, sales2025: 0, sales2026: 500, rev2025: 0, rev2026: 900 }],
-  totalSales2025: 0, totalSales2026: 500, totalRev2025: 0, totalRev2026: 900, totalTarget: 1000,
+  months: [{ monthIdx: BULAN_INI - 1, label: NAMA_BULAN[BULAN_INI - 1], targetSalesRevenue: 1000, salesLalu: 0, salesIni: 500, revLalu: 0, revIni: 900 }],
+  totalSalesLalu: 0, totalSalesIni: 500, totalRevLalu: 0, totalRevIni: 900, totalTarget: 1000,
 };
 const TARGET_HARIAN = {
   sales: { label: 'TOTAL SALES', realisasi: 40, target: 100, status: '' },

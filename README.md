@@ -71,3 +71,19 @@ Default dipakai `gemini-3.5-flash-lite` (terbukti stabil di free tier, 250K toke
 - KPI Personel: Apps Script Web App yang sudah ada dan terbukti jalan (dipakai bersama dengan aplikasi "Daeng Falcom").
 
 Jika struktur kolom sheet berubah di kemudian hari, sesuaikan bagian `handleSync()` di `worker.js`.
+
+
+## Saklar tahun data (2026 / 2027)
+
+Variabel `TAHUN_AKTIF` di `wrangler.toml` menentukan workbook yang dibaca MIRA:
+
+- `"2026"` (default) = workbook *Sistem Integrasi Makassar 2026*.
+- `"2027"` = workbook *Makassar 2027* (ID `1J3YJaE0L9s1HWFr-djaIGAHM8Rgbqjs2SEqdBNS9IGI`). Workbook 2026 tetap dibaca read-only sebagai
+  pembanding tahun lalu (kolom "tahun lalu" Sales SUM 2027 diisi otomatis dari angka 2026 selama masih kosong).
+
+Perbedaan susunan kolom antar tahun dikumpulkan di objek `LAYOUT` (Rev SUM, AR, blok YoY Sales SUM). Grand Data dan sheet bulanan
+dibaca menurut nama kolom, jadi tidak terpengaruh kolom Kode Pelanggan yang disisipkan.
+
+Cara pindah ke 2027: ubah `TAHUN_AKTIF = "2027"` -> `npx wrangler deploy` -> panggil `/sync?token=...` sekali (atau tunggu cron 10 menit).
+Lakukan pada/sesudah 1 Januari 2027 supaya kata "bulan ini"/"hari ini" (kalender) sejalan dengan tahun data.
+Nama field internal kini netral tahun: `...Ini` = tahun aktif, `...Lalu` = tahun sebelumnya.

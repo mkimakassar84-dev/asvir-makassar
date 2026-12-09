@@ -27,6 +27,14 @@ Dua hal penting:
 2. **Pertanyaan stok per kode dan piutang per nama dijawab tanpa Gemini sama sekali** (jalur
    template). Untuk dua hal itu, kesalahan penyampaian secara struktural mustahil.
 
+**Tahun data (saklar 2026 / 2027).** Variabel `TAHUN_AKTIF` di `wrangler.toml` menentukan workbook
+yang dibaca: `"2026"` = *Sistem Integrasi Makassar 2026*, `"2027"` = *Makassar 2027* (tahun 2026 tetap
+dibaca sebagai pembanding tahun lalu). Sheet 2027 punya kolom **Kode Pelanggan** tambahan di Rev SUM, AR,
+Grand Data, dan sheet Jan-Des; perbedaan posisi kolom dikumpulkan di objek `LAYOUT` dalam `worker.js`.
+Nama field internal netral tahun: `...Ini` = tahun aktif, `...Lalu` = tahun sebelumnya. Diuji 9 Des 2026:
+sinkronisasi 2027 terhadap sheet asli berhasil semua sumber, tetapi isi sheet 2027 saat itu baru baris
+"CONTOH" — **jangan pindah ke 2027 sebelum data sungguhan masuk** (lihat README, "Saklar tahun data").
+
 ---
 
 ## 2. Daftar kemampuan
