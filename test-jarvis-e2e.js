@@ -51,7 +51,13 @@ const STUB = `
   });
 
   class FakeRec {
-    start() { window.__rec = this; window.__jumlahRec++; window.__log.push('rec.start'); }
+    start(track) {
+      window.__rec = this; window.__jumlahRec++;
+      window.__startArg = track === undefined ? 'tanpa-jalur' : (track && track.kind === 'audio' && track.readyState === 'live' ? 'jalur-audio-hidup' : 'jalur-aneh');
+      window.__log.push('rec.start:' + window.__startArg);
+      // Chrome sungguhan memicu audiostart begitu mulai menangkap suara; __tanpaAudioStart meniru jalur yang mati.
+      setTimeout(() => { if (!window.__tanpaAudioStart && this.onaudiostart) this.onaudiostart(); }, 0);
+    }
     stop() {}
     abort() { window.__log.push('rec.abort'); }
   }
@@ -679,6 +685,78 @@ const SKENARIO = {
     };
   },
 
+  async 'penguat-jalur-suara'(s) {
+    // Pengenal suara harus menerima jalur suara yang sudah diperkuat (start(track)), dan saklarnya
+    // harus benar-benar mengganti jalur: dimatikan -> mikrofon biasa, dinyalakan -> jalur penguat lagi.
+    await s.aktifkan();
+    await tunggu(600);
+    const awal = await s.eval('window.__startArg');
+    await s.eval("document.getElementById('penguat').click()");
+    await tunggu(400);
+    const mati = await s.eval('window.__startArg');
+    const simpanMati = await s.eval("localStorage.getItem('miraPenguat')");
+    await s.eval("document.getElementById('penguat').click()");
+    await tunggu(400);
+    const hidup = await s.eval('window.__startArg');
+    return {
+      'pengenal suara diberi jalur audio yang hidup': awal === 'jalur-audio-hidup',
+      'saklar dimatikan -> mikrofon biasa (tanpa jalur)': mati === 'tanpa-jalur',
+      'pilihan saklar tersimpan': simpanMati === '0',
+      'saklar dinyalakan -> jalur penguat lagi': hidup === 'jalur-audio-hidup',
+    };
+  },
+
+  async 'penguat-jalur-rusak'(s) {
+    // Jalur penguat diterima Chrome tetapi tidak pernah mulai menangkap suara: harus ditinggalkan dan
+    // pendengar diulang dengan mikrofon biasa, lalu MIRA tetap bisa menjawab. Lebih baik tanpa penguat
+    // daripada MIRA diam.
+    await s.set('window.__tanpaAudioStart = true; window.__penjagaAudioMs = 300');
+    await s.aktifkan();
+    await tunggu(1500);
+    const sesudah = await s.eval('window.__startArg');
+    const pesan = await s.eval("document.getElementById('galat').textContent");
+    await s.ucapkan('MIRA berapa sales hari ini');
+    await s.tungguSelesai(2);
+    return {
+      'jalur rusak ditinggalkan, pendengar pakai mikrofon biasa': sesudah === 'tanpa-jalur',
+      'pengguna diberi tahu': /Penguat jarak jauh tidak jalan/.test(pesan || ''),
+      'MIRA tetap menjawab': (await s.log()).some((l) => l.startsWith('chat:berapa sales hari ini|')),
+    };
+  },
+
+  async 'penguat-suara-pelan'(s) {
+    // Suara pelan (-40 dB, seperti dari jauh) harus dikeraskan; suara keras tidak boleh diperkuat; hening
+    // tidak boleh membuat penguat naik terus; dan selagi MIRA bicara penguat dibatasi (speaker tidak ikut
+    // dikeraskan). Sumber suaranya osilator buatan dengan amplitudo yang bisa diubah.
+    await s.eval(`(() => { const c = new AudioContext(); const osc = c.createOscillator(); osc.frequency.value = 440; const g = c.createGain(); g.gain.value = 0.01; window.__amp = g; osc.connect(g); const d = c.createMediaStreamDestination(); g.connect(d); osc.start(); c.resume(); navigator.mediaDevices.getUserMedia = async () => d.stream; return 1; })()`);
+    await s.set('window.__lamaBicara = 30000');
+    await s.aktifkan();
+    await tunggu(6500);
+    const pelan = await s.eval('window.__penguatGain()');
+    await s.eval('window.__amp.gain.value = 0.5');
+    await tunggu(900);
+    const keras = await s.eval('window.__penguatGain()');
+    await s.eval('window.__amp.gain.value = 0.0005');
+    await tunggu(2500);
+    const hening = await s.eval('window.__penguatGain()');
+    await s.eval('window.__amp.gain.value = 0.01');
+    await tunggu(5000);
+    const naikLagi = await s.eval('window.__penguatGain()');
+    await s.ucapkan('MIRA berapa sales hari ini');
+    await s.tungguState('berbicara', 4000);
+    await tunggu(1200);
+    const saatBicara = await s.eval('window.__penguatGain()');
+    const tampil = await s.eval("document.getElementById('penguatNilai').textContent");
+    return {
+      'suara pelan diperkuat jauh (>= x6)': pelan >= 6,
+      'suara keras tidak diperkuat (~x1)': keras <= 1.5,
+      'hening tidak membuat penguat naik': hening <= 1.5,
+      'suara pelan lagi -> naik lagi': naikLagi >= 6,
+      'selagi MIRA bicara penguat dibatasi (<= x2,2)': saatBicara <= 2.2,
+      'nilai penguat tampil di layar': /×|siap/.test(tampil || ''),
+    };
+  },
+
   async 'tolak-mic'(s) {
     // Izin mikrofon ditolak saat mengukur: mode harus mati dan memberi tahu, bukan diam-diam menggantung.
     await s.eval("navigator.mediaDevices.getUserMedia = () => Promise.reject(Object.assign(new Error('x'), { name: 'NotAllowedError' }))");
@@ -729,7 +807,8 @@ async function jalankanSemua(daftar) {
     const s = {
       eval: ev,
       set: (kode) => ev(kode),
-      aktifkan: async () => { await ev("document.getElementById('tombolUtama').click()", true); await tunggu(150); },
+      // Pendengar baru dinyalakan setelah jalur penguat siap (sesaat), jadi ditunggu sampai ada atau 1,5 detik (izin ditolak: tidak akan ada).
+      aktifkan: async () => { await ev("document.getElementById('tombolUtama').click()", true); for (let i = 0; i < 30; i++) { if ((await ev('window.__jumlahRec')) > 0) break; await tunggu(50); } await tunggu(100); },
       ucapkan: async (teks, final, alternatif, yakin) => { await ev(`window.__ucapkan(${JSON.stringify(teks)}, ${final === false ? 'false' : 'true'}, ${JSON.stringify(alternatif || [])}, ${yakin === undefined ? "undefined" : yakin})`); await tunggu(60); },
       log: async () => (await ev('window.__log')) || [],
       state: () => ev('document.body.dataset.state'),

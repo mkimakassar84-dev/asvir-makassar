@@ -152,7 +152,14 @@ Memahami ucapan dan konteks:
   bermakna menurut waktu (stok, piutang) tidak ditempeli waktu.
 - **Alat ukur suara masuk** — batang dB di layar + saran bila suara pelan terus. Dari jarak jauh
   yang bisa disetel adalah mikrofon di tingkat sistem (Mic Boost, perangkat masukan, mikrofon
-  konferensi USB); halaman web tidak bisa menaikkan penguatan pengenal suara Chrome.
+  konferensi USB).
+- **Penguat jarak jauh** (9 Des 2026) — Chrome diberi jalur suara buatan halaman sendiri
+  (`SpeechRecognition.start(track)`): mikrofon -> filter -> penguat otomatis (sasaran puncak ~ -13 dB,
+  maks x12, naik hanya selagi ada suara, dibatasi x2 selagi MIRA bicara) -> pembatas -> pengenal suara.
+  Ada saklar "Penguat jarak jauh" di layar (tersimpan). Bila Chrome tidak mulai menangkap suara dari jalur
+  itu dalam 6 detik, jalur dibuang otomatis dan dipakai mikrofon biasa. Belum diukur dengan mikrofon dan
+  ruangan kantor sungguhan; batas fisiknya tetap: mikrofon laptop jauh dari mulut tetap kalah dari
+  mikrofon konferensi USB.
 
 Privasi: **tanpa gerbang tepukan, pengenal suara Google menyala terus selama mode ini aktif** dan
 suara di dekat mikrofon dikirim ke Google untuk jadi teks. Hanya ucapan yang menyebut "MIRA" yang
@@ -233,6 +240,6 @@ Mode Jarvis punya penjaga sendiri:
 
 ```bash
 node test-jarvis.js        # logika: "Hei MIRA" + hipotesis ganda, perapian istilah, konteks lanjutan, gema, ringkasan, keamanan HTML
-node test-jarvis-e2e.js    # Chrome sungguhan + pengenal suara tiruan, 28 skenario termasuk tampilan dan chat tulisan (butuh Chrome)
+node test-jarvis-e2e.js    # Chrome sungguhan + pengenal suara tiruan, 31 skenario termasuk tampilan dan chat tulisan (butuh Chrome)
 node sinkron-tts-jarvis.js # bila aturan pengucapan di index.html berubah, salin ke jarvis.html
 ```

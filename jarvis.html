@@ -137,6 +137,9 @@
   .meter { display: none; align-items: center; gap: 10px; margin: 10px auto 0; width: min(420px, 100%); font-size: 12px; color: var(--redup); font-family: var(--mono); }
   body[data-aktif="1"] .meter { display: flex; }
   .meter-jalur { flex: 1; height: 6px; background: var(--panel-2); border: 1px solid var(--garis); border-radius: 3px; overflow: hidden; }
+  .penguat { display: inline-flex; gap: 8px; align-items: center; justify-content: center; margin-top: 8px; font-size: 12.5px; color: var(--teks); opacity: .75; cursor: pointer; user-select: none; }
+  .penguat input { accent-color: var(--emas); cursor: pointer; }
+  .penguat span { opacity: .8; font-variant-numeric: tabular-nums; }
   #meterIsi { height: 100%; width: 0; background: var(--emas); transition: width .08s linear, background .2s; }
   .meter[data-nilai="pelan"] #meterIsi, .meter[data-nilai="hampir tidak terdengar"] #meterIsi { background: var(--marun-terang); }
   .meter[data-nilai="terlalu keras"] #meterIsi { background: #ff9b9b; }
@@ -279,6 +282,7 @@
         <span id="meterTeks">—</span>
       </div>
       <div id="saranMik"></div>
+      <label class="penguat" id="penguatLabel" title="Menguatkan suara dari jarak jauh sebelum dikenali. Matikan bila MIRA salah menangkap suara."><input type="checkbox" id="penguat" checked> Penguat jarak jauh <span id="penguatNilai"></span></label>
     </div>
 
     <div class="kendali">
@@ -602,6 +606,22 @@
   // menyetel mikrofon di tingkat sistem (Mic Boost, perangkat masukan, jarak) — dan itu butuh
   // angka untuk dilihat. Ambang ini pedoman, bukan jaminan pengenalan.
   // ---------------------------------------------------------------------------------------------
+  // Penguat jarak jauh. Halaman web tidak bisa menaikkan penguatan jalur suara bawaan pengenal suara,
+  // tetapi Chrome bisa diberi jalur suara KITA SENDIRI (SpeechRecognition.start(track)): mikrofon ->
+  // penguat otomatis -> pembatas -> pengenal suara. Penguatnya menaikkan suara yang pelan menuju
+  // sasaran (puncak ~ -13 dB), tidak pernah melebihi batas, dan DIAM saat hening supaya derau ruangan
+  // tidak ikut dikeraskan terus. Fungsi ini murni: mengembalikan penguatan yang dituju, atau null bila
+  // tidak ada suara (penguatan ditahan seperti semula).
+  const PENGUAT_SASARAN = 0.22;
+  const PENGUAT_LANTAI = 0.004; // di bawah ini dianggap hening/derau
+  const PENGUAT_MAKS = 12;      // ~ +21 dB
+  const PENGUAT_MAKS_BICARA = 2; // selagi MIRA bicara: speaker jangan ikut dikeraskan masuk ke mikrofon
+  function targetPenguatan(puncak, batas) {
+    const p = Number(puncak) || 0;
+    if (!(p > PENGUAT_LANTAI)) return null;
+    return Math.min(batas || PENGUAT_MAKS, Math.max(1, PENGUAT_SASARAN / p));
+  }
+
   function nilaiLevelMikrofon(puncak) {
     const p = Math.max(Number(puncak) || 0, 1e-5);
     const db = Math.round(20 * Math.log10(p));
@@ -938,7 +958,7 @@
     log: $('log'), tombol: $('tombolUtama'), galat: $('galat'), labelMik: $('labelMik'),
     lengkap: $('tglLengkap'), bersihkan: $('bersihkan'),
     daftarDengar: $('daftarDengar'), jumlahDengar: $('jumlahDengar'), salinDengar: $('salinDengar'),
-    meter: $('meter'), meterIsi: $('meterIsi'), meterTeks: $('meterTeks'), saran: $('saranMik'),
+    meter: $('meter'), meterIsi: $('meterIsi'), meterTeks: $('meterTeks'), saran: $('saranMik'), penguat: $('penguat'), penguatNilai: $('penguatNilai'),
     loginBox: $('loginBox'), kode: $('kodeInput'), loginBtn: $('loginBtn'),
     formKetik: $('formKetik'), isiKetik: $('isiKetik'), kirimKetik: $('kirimKetik'),
   };
@@ -1116,6 +1136,8 @@
       if (k === 'not-allowed' || k === 'service-not-allowed') {
         tampilGalat('Izin mikrofon atau pengenal suara ditolak browser. Klik ikon gembok di alamat, izinkan Mikrofon, lalu aktifkan lagi.');
         matikan();
+      } else if (k === 'audio-capture' && r.pakaiJalur && !jalurRusak) {
+        tinggalkanJalur(r, 'galat penangkapan suara');
       } else if (k === 'audio-capture') {
         tampilGalat('Mikrofon tidak ditemukan atau sedang dipakai aplikasi lain.');
         matikan();
@@ -1126,11 +1148,37 @@
         galatBeruntun++;
       }
     };
+    r.onaudiostart = () => { r.audioMulai = true; clearTimeout(r.penjagaAudio); };
     r.onend = () => {
+      clearTimeout(r.penjagaAudio);
       if (rec === r) rec = null;
       if (aktif) jadwalRestart();
     };
-    try { r.start(); } catch { rec = null; galatBeruntun++; jadwalRestart(); }
+    // Jalur suara yang sudah diperkuat (lihat mulaiMeter). Bila Chrome menerimanya tetapi tidak pernah
+    // mulai menangkap suara, jalur itu dibuang dan pendengar diulang dengan mikrofon biasa: lebih baik
+    // tanpa penguat daripada MIRA diam.
+    const pakaiJalur = penguatAktif() && !!jalurOlah && !jalurRusak;
+    r.pakaiJalur = pakaiJalur;
+    try {
+      if (pakaiJalur) {
+        r.start(jalurOlah.track);
+        r.penjagaAudio = setTimeout(() => { if (rec === r && !r.audioMulai) tinggalkanJalur(r, 'tidak ada suara masuk dari jalur penguat'); }, window.__penjagaAudioMs || 6000);
+      } else {
+        r.start();
+      }
+    } catch {
+      rec = null;
+      if (pakaiJalur) { jalurRusak = true; tampilGalat('Penguat jarak jauh tidak jalan di browser ini — memakai mikrofon biasa.'); mulaiRec(); return; }
+      galatBeruntun++; jadwalRestart();
+    }
+  }
+  function tinggalkanJalur(r, alasan) {
+    jalurRusak = true;
+    tampilGalat('Penguat jarak jauh tidak jalan di browser ini (' + alasan + ') — memakai mikrofon biasa.');
+    if (rec === r) rec = null;
+    r.onend = null;
+    try { r.abort(); } catch { /* sudah berhenti */ }
+    if (aktif) mulaiRec();
   }
   function jadwalRestart() {
     clearTimeout(timerRestart);
@@ -1318,6 +1366,12 @@
     return '';
   }
 
+  // Jalur suara kita sendiri: mikrofon -> filter rendah -> penguat otomatis -> pembatas -> track yang
+  // diserahkan ke pengenal suara (lihat mulaiRec). Hanya ada selama mode aktif.
+  let jalurOlah = null;      // { track, gain, ctx }
+  let jalurRusak = false;    // true = jalur ini tidak berfungsi di browser ini; pakai mikrofon biasa
+  const penguatAktif = () => { try { return localStorage.getItem('miraPenguat') !== '0'; } catch { return true; } };
+
   async function mulaiMeter() {
     if (aliranMik || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
     try {
@@ -1333,9 +1387,20 @@
     if (!aktif) { pelepasMeter(); return; }
     try {
       ctxMeter = new (window.AudioContext || window.webkitAudioContext)();
-      const an = ctxMeter.createAnalyser();
+      ctxMeter.resume().catch(() => {});
+      const sumber = ctxMeter.createMediaStreamSource(aliranMik);
+      const saring = ctxMeter.createBiquadFilter();       // buang dengung/getaran di bawah suara manusia
+      saring.type = 'highpass'; saring.frequency.value = 90;
+      const an = ctxMeter.createAnalyser();               // mengukur SEBELUM penguatan: itu suara yang sebenarnya masuk
       an.fftSize = 1024;
-      ctxMeter.createMediaStreamSource(aliranMik).connect(an);
+      const gain = ctxMeter.createGain();
+      gain.gain.value = 1;
+      const batas = ctxMeter.createDynamicsCompressor();  // pembatas lembut supaya suara keras setelah diperkuat tidak pecah
+      batas.threshold.value = -18; batas.knee.value = 12; batas.ratio.value = 8; batas.attack.value = 0.003; batas.release.value = 0.2;
+      const tujuan = ctxMeter.createMediaStreamDestination();
+      sumber.connect(saring); saring.connect(an); saring.connect(gain); gain.connect(batas); batas.connect(tujuan);
+      const track = tujuan.stream.getAudioTracks()[0];
+      jalurOlah = track ? { track, gain, ctx: ctxMeter } : null;
       const buf = new Float32Array(an.fftSize);
       tanpaSuaraSejak = Date.now();
       timerMeter = setInterval(() => {
@@ -1343,11 +1408,28 @@
         let p = 0;
         for (let i = 0; i < buf.length; i++) { const a = Math.abs(buf[i]); if (a > p) p = a; }
         puncakJendela = Math.max(puncakJendela * 0.85, p); // turun perlahan agar terbaca mata
-        const { db, status } = nilaiLevelMikrofon(puncakJendela);
+        // Penguat otomatis: naik pelan (tidak memompa derau), turun cepat (tidak pecah).
+        const on = penguatAktif() && jalurOlah && !jalurRusak;
+        const batasPenguat = state === 'berbicara' ? PENGUAT_MAKS_BICARA : PENGUAT_MAKS;
+        const g0 = gain.gain.value;
+        const dituju = on ? targetPenguatan(puncakJendela, batasPenguat) : 1;
+        if (dituju !== null) {
+          const lebihKecil = dituju < g0;
+          // Naik hanya selagi ADA suara sungguhan saat ini (p = puncak sesaat). Jendela puncak turun perlahan
+          // sesudah suara keras berhenti; tanpa syarat ini penguat ikut naik di sepanjang peluruhan itu dan
+          // mengeraskan keheningan.
+          if (lebihKecil || !on || p > PENGUAT_LANTAI) gain.gain.setTargetAtTime(dituju, ctxMeter.currentTime, lebihKecil || !on ? 0.05 : 1.2);
+        } else if (g0 > batasPenguat) {
+          gain.gain.setTargetAtTime(batasPenguat, ctxMeter.currentTime, 0.05); // MIRA mulai bicara: turunkan
+        }
+        const g = on ? Math.max(1, gain.gain.value) : 1;
+        // Yang ditampilkan adalah suara SESUDAH diperkuat — itulah yang didengar pengenal suara.
+        const { db, status } = nilaiLevelMikrofon(puncakJendela * g);
         el.meterIsi.style.width = Math.max(0, Math.min(100, ((db + 60) / 60) * 100)) + '%';
         el.meter.dataset.nilai = status;
         el.meterTeks.textContent = `${db} dB · ${status}`;
-        if (puncakJendela > 0.02) tanpaSuaraSejak = Date.now();
+        el.penguatNilai.textContent = on ? (g > 1.15 ? `×${g.toFixed(1)}` : 'siap') : '';
+        if (puncakJendela * g > 0.02) tanpaSuaraSejak = Date.now();
         // Saran hanya muncul bila suara pelan berlangsung lama; sesaat hening itu wajar.
         el.saran.textContent = (Date.now() - tanpaSuaraSejak > 20000 && status !== 'baik') ? saranMikrofon(status) : (status === 'terlalu keras' ? saranMikrofon(status) : '');
       }, 100);
@@ -1355,12 +1437,13 @@
   }
   function pelepasMeter() {
     clearInterval(timerMeter); timerMeter = null;
+    jalurOlah = null;
     try { if (aliranMik) aliranMik.getTracks().forEach((t) => t.stop()); } catch { /* sudah berhenti */ }
     aliranMik = null;
     try { if (ctxMeter) ctxMeter.close(); } catch { /* sudah tertutup */ }
     ctxMeter = null;
     puncakJendela = 0;
-    el.meterIsi.style.width = '0'; el.meterTeks.textContent = '—'; el.meter.dataset.nilai = ''; el.saran.textContent = '';
+    el.meterIsi.style.width = '0'; el.meterTeks.textContent = '—'; el.meter.dataset.nilai = ''; el.saran.textContent = ''; el.penguatNilai.textContent = '';
   }
 
   // ---------- bicara bertahap ----------
@@ -1582,15 +1665,27 @@
     el.tombol.textContent = 'Matikan';
     ambilWakeLock();
     keSiaga('Sebut “MIRA, …” lalu pertanyaanmu');
-    mulaiRec();
-    mulaiMeter();
+    jalurRusak = false;
+    // Jalur penguat dibangun dulu (cepat bila izin mikrofon sudah ada); pendengar dimulai begitu siap,
+    // paling lama 3 detik — tanpa penguat bila jalurnya belum jadi (mulaiRec memeriksa lagi tiap nyala ulang).
+    Promise.race([mulaiMeter(), new Promise((r) => setTimeout(r, 3000))]).then(() => mulaiRec());
   }
+
+  window.__penguatGain = () => (jalurOlah ? jalurOlah.gain.gain.value : null); // kait uji
+  el.penguat.checked = penguatAktif();
+  el.penguat.addEventListener('change', () => {
+    try { localStorage.setItem('miraPenguat', el.penguat.checked ? '1' : '0'); } catch { /* penyimpanan dimatikan */ }
+    jalurRusak = false;
+    tampilGalat('');
+    // Ganti jalur sekarang juga: pendengar yang sedang jalan dimatikan lalu dinyalakan dengan pilihan baru.
+    if (aktif && rec) { const r = rec; rec = null; r.onend = null; clearTimeout(r.penjagaAudio); try { r.abort(); } catch { /* sudah berhenti */ } mulaiRec(); }
+  });
 
   function matikan() {
     aktif = false;
     clearTimeout(timerRestart); clearTimeout(timerSesi); clearTimeout(penjagaState); clearTimeout(penjagaBicara); clearTimeout(timerTerdengar);
     konfirmasi = null; alir = null;
-    if (rec) { const r = rec; rec = null; r.onend = null; try { r.abort(); } catch { /* sudah berhenti */ } }
+    if (rec) { const r = rec; rec = null; r.onend = null; clearTimeout(r.penjagaAudio); try { r.abort(); } catch { /* sudah berhenti */ } }
     hentikanBicara();
     pelepasMeter();
     pertanyaanTerakhir = ''; waktuPertanyaanTerakhir = 0; // konteks tidak terbawa ke sesi berikutnya

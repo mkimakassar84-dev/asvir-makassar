@@ -21,7 +21,7 @@ const mulai = html.indexOf('// ==== JARVIS-LOGIKA-MULAI ====');
 const selesai = html.indexOf('// ==== JARVIS-LOGIKA-SELESAI ====');
 if (mulai < 0 || selesai < 0) { console.error('Penanda logika tidak ditemukan di jarvis.html.'); process.exit(1); }
 const L = new Function(`${html.slice(mulai, selesai)}
-  return { ambilPanggilan, ambilPanggilanDariAlternatif, perluKonfirmasi, apakahYa, apakahTidak, rapikanUcapanDomain, lengkapiPertanyaanLanjutan, nilaiLevelMikrofon, apakahAkhiriSesi, apakahPerintahDiam, apakahGemaSuaraSendiri, apakahGemaUcapanBernama, adaNamaMira, ringkasUntukDibacakan, rencanaBicara, markdownKeHtml, escapeHtml };`)();
+  return { ambilPanggilan, ambilPanggilanDariAlternatif, perluKonfirmasi, apakahYa, apakahTidak, rapikanUcapanDomain, lengkapiPertanyaanLanjutan, nilaiLevelMikrofon, apakahAkhiriSesi, apakahPerintahDiam, apakahGemaSuaraSendiri, apakahGemaUcapanBernama, adaNamaMira, targetPenguatan, ringkasUntukDibacakan, rencanaBicara, markdownKeHtml, escapeHtml };`)();
 
 let lulus = 0;
 let gagal = 0;
@@ -406,6 +406,22 @@ t('kode barang dan rupiah dilafalkan sama seperti di MIRA biasa', () => {
   if (!/1030000 Rupiah/.test(ucap)) return `rupiah tidak dilafalkan: ${ucap}`;
   return /Fatum Bachmid/.test(ucap) ? null : `nama customer tidak dibaca sebagai nama: ${ucap}`;
 });
+
+grup('Penguat jarak jauh');
+t('suara pelan diperkuat menuju sasaran, dibatasi batas atas', () => {
+  const a = L.targetPenguatan(0.05); // 0.22/0.05 = 4.4
+  const b = L.targetPenguatan(0.01); // 22 -> dibatasi 12
+  return Math.abs(a - 4.4) < 0.01 && b === 12 ? null : `a=${a} b=${b}`;
+});
+t('suara keras tidak pernah dikecilkan di bawah x1 oleh fungsi ini', () => {
+  const a = L.targetPenguatan(0.5); const b = L.targetPenguatan(0.9);
+  return a === 1 && b === 1 ? null : `a=${a} b=${b}`;
+});
+t('hening/derau -> null (penguatan ditahan, tidak naik)', () => {
+  for (const p of [0, 0.001, 0.004]) if (L.targetPenguatan(p) !== null) return `puncak ${p} seharusnya null`;
+  return null;
+});
+t('batas khusus (selagi MIRA bicara) dihormati', () => (L.targetPenguatan(0.01, 2) === 2 ? null : 'batas 2 tidak dipakai'));
 
 grup('Gema yang memuat nama MIRA (MIRA memotong ucapannya sendiri)');
 const JAWAB_NAMA = 'Halo Pak Rifqi, saya MIRA, asisten virtual MKI Makassar. Stok KSFO028 saat ini ada 86 roll di gudang CFN Makassar.';
