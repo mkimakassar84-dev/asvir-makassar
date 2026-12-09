@@ -49,8 +49,19 @@ const LAYOUT = {
 let TAHUN_AKTIF = 2026;
 let PERFORMANCE_SHEET_ID = SHEET_2026;
 let LAY = LAYOUT[2026];
+// Tahun kalender menurut WITA (UTC+8), zona waktu cabang Makassar — bukan UTC, supaya pergantian
+// tahun terjadi tepat tengah malam di Makassar.
+function tahunKalenderWITA() {
+  return new Date(Date.now() + 8 * 3600 * 1000).getUTCFullYear();
+}
 function setTahunAktif(env) {
-  const t = parseInt(env && env.TAHUN_AKTIF, 10);
+  // TAHUN_AKTIF = "auto" (bawaan): mengikuti kalender, jadi tanggal 1 Januari 2027 MIRA otomatis pindah
+  // ke workbook 2027 tanpa ada yang perlu deploy. Angka eksplisit ("2026"/"2027") mengunci tahunnya.
+  // Dibatasi ke tahun yang punya LAYOUT: sebelum 2026 -> 2026; sesudah layout terakhir -> layout terakhir.
+  const mentah = String((env && env.TAHUN_AKTIF) || 'auto').trim().toLowerCase();
+  const tahunAda = Object.keys(LAYOUT).map(Number).sort((a, b) => a - b);
+  let t = mentah === 'auto' ? tahunKalenderWITA() : parseInt(mentah, 10);
+  if (mentah === 'auto') t = Math.min(Math.max(t, tahunAda[0]), tahunAda[tahunAda.length - 1]);
   TAHUN_AKTIF = LAYOUT[t] ? t : 2026;
   LAY = LAYOUT[TAHUN_AKTIF];
   PERFORMANCE_SHEET_ID = LAY.sheetId;

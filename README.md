@@ -77,13 +77,18 @@ Jika struktur kolom sheet berubah di kemudian hari, sesuaikan bagian `handleSync
 
 Variabel `TAHUN_AKTIF` di `wrangler.toml` menentukan workbook yang dibaca MIRA:
 
-- `"2026"` (default) = workbook *Sistem Integrasi Makassar 2026*.
-- `"2027"` = workbook *Makassar 2027* (ID `1J3YJaE0L9s1HWFr-djaIGAHM8Rgbqjs2SEqdBNS9IGI`). Workbook 2026 tetap dibaca read-only sebagai
-  pembanding tahun lalu (kolom "tahun lalu" Sales SUM 2027 diisi otomatis dari angka 2026 selama masih kosong).
+- `"auto"` (**bawaan**) = mengikuti kalender WITA (UTC+8). Selama 2026 MIRA membaca workbook 2026; tepat 1 Januari 2027 pukul 00.00 WITA
+  MIRA pindah sendiri ke workbook 2027 pada sinkronisasi cron berikutnya (maks. 10 menit) — tanpa deploy ulang. Setelah 2027 tetap memakai
+  susunan 2027 sampai ada `LAYOUT` baru.
+- `"2026"` / `"2027"` = mengunci tahunnya, apa pun kalendernya.
+- Workbook 2026 (ID `1_uou6JDGV-Tm80oALMrduuj9ZIVWM1r9ppuQsYq7_qo`) selalu dibaca; workbook 2027 ID `1J3YJaE0L9s1HWFr-djaIGAHM8Rgbqjs2SEqdBNS9IGI`.
+  Kolom "tahun lalu" Sales SUM 2027 dibaca dari sheet 2027 itu sendiri.
 
 Perbedaan susunan kolom antar tahun dikumpulkan di objek `LAYOUT` (Rev SUM, AR, blok YoY Sales SUM). Grand Data dan sheet bulanan
 dibaca menurut nama kolom, jadi tidak terpengaruh kolom Kode Pelanggan yang disisipkan.
 
-Cara pindah ke 2027: ubah `TAHUN_AKTIF = "2027"` -> `npx wrangler deploy` -> panggil `/sync?token=...` sekali (atau tunggu cron 10 menit).
-Lakukan pada/sesudah 1 Januari 2027 supaya kata "bulan ini"/"hari ini" (kalender) sejalan dengan tahun data.
+**Syarat sebelum 1 Januari 2027:** hapus semua baris "CONTOH" di sheet 2027 (Jan-Des, Grand Data, Rev SUM, AR, PO Gudang). Kalau tidak,
+MIRA akan menjawab dari angka contoh itu begitu pindah tahun.
+
+Mengunci manual: ubah `TAHUN_AKTIF` di `wrangler.toml` -> `npx wrangler deploy` -> panggil `/sync?token=...` (atau tunggu cron 10 menit).
 Nama field internal kini netral tahun: `...Ini` = tahun aktif, `...Lalu` = tahun sebelumnya.
