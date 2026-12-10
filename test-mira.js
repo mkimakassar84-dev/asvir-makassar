@@ -423,6 +423,26 @@ t('pertumbuhan tahunan memakai periode setara, bukan tahun penuh vs sebagian', (
   return null;
 });
 
+grup('Piutang "di bawah/sebelum tahun" (MIRA mengarang daftar pelanggan karena data kosong)');
+for (const q of ['Mir? Tinggal berapa piutang dibawah 2026?', 'Siapa saja customer dengan piutang dibawah 2026?', 'piutang di bawah tahun 2026', 'berapa piutang sebelum 2026', 'piutang sebelumnya 2026 siapa saja']) {
+  t('"' + q + '" -> seluruh arsip (30 pelanggan, Rp925.019.146)', () => {
+    const r = M.findPiutangLampau(q, []);
+    if (!r) return 'null: model tidak dapat data sama sekali (inilah penyebab karangan)';
+    if (r.mode !== 'rentangTahun') return 'mode ' + r.mode;
+    if (r.dariTahun !== 2015 || r.sampaiTahun !== 2025) return 'rentang ' + r.dariTahun + '-' + r.sampaiTahun;
+    return r.jumlahPelanggan === 30 && Math.round(r.totalNilai) === 925019147 ? null : r.jumlahPelanggan + ' pelanggan, total ' + r.totalNilai;
+  });
+}
+t('"sebelum 2020" hanya 2015-2019, tidak ikut tahun batas', () => {
+  const r = M.findPiutangLampau('piutang sebelum tahun 2020', []);
+  if (!r || r.sampaiTahun !== 2019) return 'sampai ' + (r && r.sampaiTahun);
+  return r.daftar.every((e) => Object.keys(e.perTahun).every((y) => Number(y) <= 2019)) ? null : 'ada nilai tahun >= 2020';
+});
+t('"di bawah 30 hari" (umur piutang) tidak disangka arsip tahun', () => {
+  const r = M.findPiutangLampau('piutang di bawah 30 hari', []);
+  return r === null ? null : 'mode ' + r.mode;
+});
+
 grup('Rentang tahun & pertanyaan lanjutan (dua bug nyata)');
 t('rentang tahun mengembalikan SELURUH rentang, bukan tahun pertama saja', () => {
   const r = M.findPiutangLampau('list piutang 2015 sampai 2025', []);
